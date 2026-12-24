@@ -25,6 +25,9 @@ describe("parseEnv", () => {
     expect(env.PURGE_INTERVAL_MINUTES).toBe(60);
     expect(env.EMAIL_PROVIDER).toBe("console");
     expect(env.EMAIL_FROM).toBe("LittleHello <hello@littlehello.test>");
+    expect(env.FFMPEG_PATH).toBe("ffmpeg");
+    expect(env.FFPROBE_PATH).toBe("ffprobe");
+    expect(env.FINAL_MIX_ENABLED).toBe(true);
   });
 
   it("uses the local MongoDB default when MONGODB_URI is omitted", () => {

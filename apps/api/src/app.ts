@@ -10,10 +10,12 @@ import rateLimit from "@fastify/rate-limit";
 import type { AppEnv } from "./config/env.js";
 import { MongoStore } from "./db/mongo.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
+import { FinalMixService } from "./lib/mixService.js";
 import { createMongoRateLimitStore } from "./lib/rateLimitStore.js";
 import { scheduleExpiredPurge } from "./jobs/purgeExpired.js";
 import { registerGiftRoutes } from "./routes/gifts.js";
 import { registerHealthRoute } from "./routes/health.js";
+import { GiftRealtime, type OriginValidator } from "./realtime.js";
 
 export interface BuildAppOptions {
   env: AppEnv;
@@ -57,18 +59,14 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
 
   const store = new MongoStore(env.MONGODB_URI);
   const email = emailProvider ?? createEmailProvider(env, app.log);
+  const isAllowedOrigin: OriginValidator = (origin) =>
+    origin === undefined ||
+    origin === env.WEB_ORIGIN ||
+    (env.NODE_ENV !== "production" && isLocalDevelopmentOrigin(origin));
 
   await app.register(helmet, { crossOriginResourcePolicy: { policy: "cross-origin" } });
   await app.register(cors, {
-    origin: (origin, callback) => {
-      // Same-origin/curl requests have no Origin header; browsers get CORS
-      // headers from the configured web origin (and local dev ports in dev).
-      const allowed =
-        origin === undefined ||
-        origin === env.WEB_ORIGIN ||
-        (env.NODE_ENV !== "production" && isLocalDevelopmentOrigin(origin));
-      callback(null, allowed);
-    },
+    origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
     methods: ["GET", "POST", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type"],
   });
@@ -91,9 +89,21 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
     return payload;
   });
 
+  const realtime = new GiftRealtime(store);
+  realtime.attach(app, isAllowedOrigin);
+  const finalMix = env.FINAL_MIX_ENABLED
+    ? new FinalMixService({
+        ffmpegPath: env.FFMPEG_PATH,
+        ffprobePath: env.FFPROBE_PATH,
+        logger: app.log,
+      })
+    : null;
+
   registerHealthRoute(app, store);
   registerGiftRoutes(app, {
     store,
+    realtime,
+    finalMix,
     maxAudioBytes: env.MAX_AUDIO_BYTES,
     appSecret: env.APP_SECRET,
     email,
@@ -107,6 +117,7 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
 
   app.addHook("onClose", async () => {
     stopPurge();
+    realtime.close();
     await store.close();
   });
 

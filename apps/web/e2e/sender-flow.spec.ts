@@ -80,7 +80,7 @@ test.describe("Sender → recipient → management", () => {
     await expect(page.locator('[data-active="true"]').first()).toBeVisible();
     await expect
       .poll(async () => page.locator("article").innerText(), { timeout: 8000 })
-      .toMatch(/0:0[1-5] \/ 0:05/);
+      .toMatch(/0:0[1-5] \/ 0:0[56]/);
     await previewPause.click();
     await expect(page.getByRole("button", { name: "Play message" })).toBeVisible();
 
@@ -189,7 +189,7 @@ test.describe("Sender → recipient → management", () => {
     });
     await expect
       .poll(async () => page.locator("article").innerText(), { timeout: 8000 })
-      .toMatch(/0:0[1-5] \/ 0:05/);
+      .toMatch(/0:0[1-5] \/ 0:06/);
 
     await expect(page.getByText(/upgrade/i)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Reply with your voice" })).toBeVisible();

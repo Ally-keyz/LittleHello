@@ -1,17 +1,25 @@
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { Button } from "../components/Button/Button.js";
+import { DeletedMoment } from "../components/ManageGift/DeletedMoment.js";
 import { ManageGiftView } from "../components/ManageGift/ManageGiftView.js";
 import { ScreenLayout } from "../components/ScreenLayout/ScreenLayout.js";
 import { Wordmark } from "../components/Wordmark/Wordmark.js";
 import { useDocumentMeta } from "../hooks/useDocumentMeta.js";
-import { loadGiftAudio, loadManagement, type ManagementData } from "../lib/api.js";
+import {
+  API_ENABLED,
+  loadGiftAudio,
+  loadGiftMix,
+  loadManagement,
+  type ManagementData,
+} from "../lib/api.js";
 import type { VoiceSource } from "../lib/audio/giftMixEngine.js";
 import { addDays } from "../lib/format.js";
 import { createDemoGift, DEMO_GIFT_ID, DEMO_MANAGE_TOKEN } from "../lib/mock/demo.js";
 import { getRepliesForGift } from "../lib/mock/store.js";
 import type { Gift } from "../lib/models.js";
 import { useAudioBlob } from "../lib/useAudioBlob.js";
+import { useGiftRealtime } from "../lib/useGiftRealtime.js";
 
 const PLACEHOLDER_VOICE_MS = 11_000;
 
@@ -59,8 +67,66 @@ export function ManagePage() {
       : null,
   );
   const [loading, setLoading] = useState(!isDemoLink);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [remoteDeleted, setRemoteDeleted] = useState(false);
+  const liveToken = API_ENABLED && !isDemoLink && token.length > 0 ? token : null;
 
   useDocumentMeta("Your little moment · LittleHello", true);
+
+  // Live updates from the API: opens, new replies/reactions, reply deletions
+  // and deletion of the gift itself arrive over Socket.IO without a refresh.
+  useGiftRealtime(liveToken, {
+    onResync: () => {
+      loadManagement(token)
+        .then((result) => {
+          if (result) {
+            setData(result);
+          }
+        })
+        .catch(() => {
+          // Keep the current view; the next reconnect retries.
+        });
+    },
+    onOpened: (event) => {
+      setData((previous) =>
+        previous
+          ? {
+              ...previous,
+              gift: {
+                ...previous.gift,
+                openCount: event.openCount,
+                firstOpenedAt: event.firstOpenedAt,
+                lastOpenedAt: event.lastOpenedAt,
+              },
+            }
+          : previous,
+      );
+    },
+    onReplyCreated: (reply) => {
+      setData((previous) => {
+        if (!previous || previous.replies.some((item) => item.id === reply.id)) {
+          return previous;
+        }
+        return {
+          ...previous,
+          replies: [...previous.replies, reply].sort((a, b) =>
+            a.createdAt.localeCompare(b.createdAt),
+          ),
+        };
+      });
+    },
+    onReplyDeleted: (replyId) => {
+      setData((previous) =>
+        previous
+          ? { ...previous, replies: previous.replies.filter((item) => item.id !== replyId) }
+          : previous,
+      );
+    },
+    onGiftDeleted: () => {
+      setRemoteDeleted(true);
+    },
+    onConnectionChange: setLiveConnected,
+  });
 
   useEffect(() => {
     let active = true;
@@ -72,6 +138,7 @@ export function ManagePage() {
       setLoading(false);
       return;
     }
+    setRemoteDeleted(false);
     setLoading(true);
     loadManagement(token)
       .then((result) => {
@@ -92,12 +159,21 @@ export function ManagePage() {
   }, [token, isDemoLink, demoUnlocked]);
 
   const gift = data?.gift ?? null;
-  const audio = useAudioBlob(gift?.hasStoredVoice ? gift.id : null, (id) =>
-    loadGiftAudio(id, { manageToken: token }),
+  const usePremix = API_ENABLED && Boolean(gift?.hasFinalMix);
+  const audio = useAudioBlob(
+    gift && (gift.hasStoredVoice || usePremix) ? gift.id : null,
+    (id) =>
+      usePremix
+        ? loadGiftMix(id, { manageToken: token })
+        : loadGiftAudio(id, { manageToken: token }),
   );
 
   if (loading) {
     return <ManageLoading />;
+  }
+
+  if (remoteDeleted && gift) {
+    return <DeletedMoment occasion={gift.occasion} />;
   }
 
   if (!gift) {
@@ -129,7 +205,8 @@ export function ManagePage() {
     ? { kind: "blob", blob: audio.blob }
     : {
         kind: "placeholder",
-        durationSec: (gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) / 1000,
+        durationSec:
+          ((gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) + (usePremix ? 1200 : 0)) / 1000,
       };
 
   return (
@@ -140,6 +217,8 @@ export function ManagePage() {
       manageToken={token}
       voice={voice}
       isDemo={gift.id === DEMO_GIFT_ID}
+      liveConnected={liveToken ? liveConnected : undefined}
+      premixed={usePremix}
     />
   );
 }

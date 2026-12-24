@@ -23,6 +23,8 @@ export interface RecipientMomentProps {
   gift: Gift;
   voice: VoiceSource;
   durationHintMs?: number;
+  /** True when `voice` is a server-rendered final mix (prelude + ducking baked in). */
+  premixed?: boolean;
   /** Embedded in the sender's preview step rather than shown full-screen. */
   embedded?: boolean;
   /** "preview" keeps reply controls visible but non-interactive. */
@@ -49,6 +51,7 @@ export function RecipientMoment({
   gift,
   voice,
   durationHintMs,
+  premixed = false,
   embedded = false,
   mode = "live",
   initialStage = "arrival",
@@ -71,14 +74,16 @@ export function RecipientMoment({
   const mix = useGiftMix({
     melody,
     melodyAudioUrl,
-    musicEnabled,
+    // A server final mix already contains the melody, prelude and ducking:
+    // play it as a single voice track on the full analyser path.
+    musicEnabled: premixed ? false : musicEnabled,
     voice,
-    voiceVolume: gift.voiceVolume,
-    musicVolume: gift.musicVolume,
+    voiceVolume: premixed ? 1 : gift.voiceVolume,
+    musicVolume: premixed ? 0 : gift.musicVolume,
     durationHintMs: hintMs,
     // The melody starts with the envelope opening, then the voice joins as
     // the card appears — "melody, then voice".
-    voicePreludeSeconds: MELODY_PRELUDE_SECONDS,
+    voicePreludeSeconds: premixed ? 0 : MELODY_PRELUDE_SECONDS,
   });
 
   useEffect(() => {

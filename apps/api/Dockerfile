@@ -15,6 +15,8 @@ RUN pnpm --filter @littlehello/shared build && pnpm --filter @littlehello/api bu
 
 FROM node:20-alpine AS runtime
 ENV NODE_ENV=production
+# FFmpeg renders the server-side final mix (voice + melody with ducking).
+RUN apk add --no-cache ffmpeg
 WORKDIR /app
 COPY --from=build /app /app
 EXPOSE 3001

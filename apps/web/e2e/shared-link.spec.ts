@@ -97,7 +97,7 @@ test("a published gift, its audio, PIN, replies and management work across fresh
   // The recorded voice audio was uploaded to and streamed back from the API.
   await expect
     .poll(async () => recipientPage.locator("article").innerText(), { timeout: 8000 })
-    .toMatch(/0:0[1-5] \/ 0:05/);
+    .toMatch(/0:0[1-5] \/ 0:06/);
 
   await recipientPage.getByRole("button", { name: "Write a note instead" }).click();
   await expect(

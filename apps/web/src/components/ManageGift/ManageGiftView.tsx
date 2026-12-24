@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   OCCASION_META,
   PLAN_NAMES,
@@ -29,6 +29,7 @@ import { formatClock, formatDate, formatDateTime } from "../../lib/format.js";
 import { resolveGiftMelody } from "../../lib/melodyCatalog.js";
 import type { Gift, Reply } from "../../lib/models.js";
 import { useAudioBlob } from "../../lib/useAudioBlob.js";
+import { DeletedMoment } from "./DeletedMoment.js";
 
 const PLACEHOLDER_VOICE_MS = 11_000;
 
@@ -43,6 +44,10 @@ export interface ManageGiftViewProps {
   manageToken: string;
   voice: VoiceSource;
   isDemo: boolean;
+  /** Defined in live API mode: whether the realtime socket is connected. */
+  liveConnected?: boolean;
+  /** True when `voice` is a server-rendered final mix (prelude + ducking baked in). */
+  premixed?: boolean;
 }
 
 /**
@@ -56,6 +61,8 @@ export function ManageGiftView({
   manageToken,
   voice,
   isDemo,
+  liveConnected,
+  premixed = false,
 }: ManageGiftViewProps) {
   const gift = initialGift;
   const replies = initialReplies;
@@ -63,7 +70,6 @@ export function ManageGiftView({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
-  const deletedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [emailSending, setEmailSending] = useState(false);
   const [emailStatus, setEmailStatus] = useState<{ kind: "sent" | "error"; message: string } | null>(
     null,
@@ -83,19 +89,14 @@ export function ManageGiftView({
   const mix = useGiftMix({
     melody,
     melodyAudioUrl,
-    musicEnabled,
+    musicEnabled: premixed ? false : musicEnabled,
     voice,
-    voiceVolume: gift.voiceVolume,
-    musicVolume: gift.musicVolume,
-    durationHintMs: gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS,
-    voicePreludeSeconds: MELODY_PRELUDE_SECONDS,
+    voiceVolume: premixed ? 1 : gift.voiceVolume,
+    musicVolume: premixed ? 0 : gift.musicVolume,
+    durationHintMs:
+      (gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) + (premixed ? 1200 : 0),
+    voicePreludeSeconds: premixed ? 0 : MELODY_PRELUDE_SECONDS,
   });
-
-  useEffect(() => {
-    if (deleted) {
-      deletedHeadingRef.current?.focus({ preventScroll: true });
-    }
-  }, [deleted]);
 
   const openDelete = (): void => {
     setDeleteOpen(true);
@@ -144,33 +145,7 @@ export function ManageGiftView({
   };
 
   if (deleted) {
-    return (
-      <ScreenLayout id="main-content" theme={gift.occasion} header={<Wordmark />}>
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center">
-          <span
-            className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-accent-soft text-accent-fill"
-            aria-hidden="true"
-          >
-            <CheckIcon size={24} />
-          </span>
-          <h1
-            className="max-w-[12em] text-[clamp(1.7rem,6.5vw,2.2rem)] font-bold leading-tight tracking-[-0.04em] text-ink outline-none md:text-[2.8rem]"
-            tabIndex={-1}
-            ref={deletedHeadingRef}
-          >
-            This moment has been deleted.
-          </h1>
-          <p className="max-w-[27em] text-[0.82rem] leading-snug text-ink-muted md:text-sm">
-            The gift, its audio and every reply are gone for good. The gift link no longer opens.
-          </p>
-          <div className="mt-1 w-full max-w-[320px]">
-            <Button to="/" fullWidth>
-              Make a little moment
-            </Button>
-          </div>
-        </div>
-      </ScreenLayout>
-    );
+    return <DeletedMoment occasion={gift.occasion} />;
   }
 
   const opened = gift.firstOpenedAt !== null;
@@ -182,13 +157,36 @@ export function ManageGiftView({
       header={
         <div className="flex min-h-8 items-center justify-between gap-3">
           <Wordmark />
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface-raised px-2.5 py-1 font-mono text-[0.5625rem] font-medium uppercase leading-none tracking-[0.06em] text-ink-muted [&_svg]:shrink-0 [&_svg]:text-accent">
+          <span
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface-raised px-2.5 py-1 font-mono text-[0.5625rem] font-medium uppercase leading-none tracking-[0.06em] text-ink-muted [&_svg]:shrink-0 [&_svg]:text-accent"
+            title={
+              liveConnected === undefined
+                ? undefined
+                : liveConnected
+                  ? "Live updates on"
+                  : "Reconnecting to live updates"
+            }
+          >
             <LockIcon size={13} aria-hidden="true" />
             Private link
+            {liveConnected === undefined ? null : (
+              <span
+                className={cx(
+                  "h-1.5 w-1.5 rounded-full",
+                  liveConnected ? "bg-success" : "bg-ink-muted/50",
+                )}
+                aria-hidden="true"
+              />
+            )}
           </span>
         </div>
       }
     >
+      {liveConnected === undefined ? null : (
+        <span className="sr-only" role="status" aria-live="polite">
+          {liveConnected ? "Live updates on" : "Reconnecting to live updates"}
+        </span>
+      )}
       <div className="flex w-full flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1.12fr)_minmax(320px,0.88fr)] lg:items-start lg:gap-x-10 lg:gap-y-4">
         <div className="flex max-w-[720px] flex-col gap-0.5 lg:col-span-2">
           <h1 className="text-[clamp(1.45rem,6.2vw,1.8rem)] font-bold leading-none tracking-[-0.04em] text-ink [overflow-wrap:anywhere] md:text-[clamp(2.2rem,3.6vw,3rem)]">

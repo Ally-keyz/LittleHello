@@ -33,6 +33,8 @@ export interface Gift {
   upgradedAt: string | null;
   voiceDurationMs: number | null;
   hasStoredVoice: boolean;
+  /** True when the API rendered a server-side final mix (preferred playback). */
+  hasFinalMix?: boolean;
   /** Present on the publish response: whether the confirmation email was sent. */
   emailSent?: boolean;
 }

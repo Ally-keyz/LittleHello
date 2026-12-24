@@ -180,6 +180,13 @@ describe("API client", () => {
     expect(String(fetchImpl.mock.calls.at(-1)?.[0])).toBe(
       `${BASE}/api/v1/replies/reply-1/audio?manage=manage-token`,
     );
+
+    const mix = await client.loadGiftMix(giftJson.id, { audioToken: "tok-123" });
+    expect(mix).toBeTruthy();
+    expect(String(fetchImpl.mock.calls.at(-1)?.[0])).toBe(
+      `${BASE}/api/v1/gifts/${giftJson.id}/mix?token=tok-123`,
+    );
+    expect(await client.loadGiftMix("missing", { audioToken: "x" })).toBeNull();
   });
 
   it("loads management data, emails the link again and deletes the gift", async () => {

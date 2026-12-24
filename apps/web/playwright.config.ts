@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 5173;
@@ -6,6 +8,20 @@ const API_PORT = 3001;
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const E2E_MONGODB_URI =
   process.env.E2E_MONGODB_URI ?? "mongodb://127.0.0.1:27017/littlehello_e2e";
+
+// Use FFmpeg from PATH by default; on Windows also pick up the standard local
+// install when the current shell's PATH has not picked it up yet.
+const localFfmpegBin = join(process.env.LOCALAPPDATA ?? "", "Programs", "ffmpeg", "bin");
+const ffmpegPath =
+  process.env.FFMPEG_PATH ??
+  (existsSync(join(localFfmpegBin, "ffmpeg.exe"))
+    ? join(localFfmpegBin, "ffmpeg.exe")
+    : undefined);
+const ffprobePath =
+  process.env.FFPROBE_PATH ??
+  (existsSync(join(localFfmpegBin, "ffprobe.exe"))
+    ? join(localFfmpegBin, "ffprobe.exe")
+    : undefined);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -61,6 +77,8 @@ export default defineConfig({
         APP_PUBLIC_URL: BASE_URL,
         EMAIL_PROVIDER: "console",
         PURGE_INTERVAL_MINUTES: "0",
+        ...(ffmpegPath ? { FFMPEG_PATH: ffmpegPath } : {}),
+        ...(ffprobePath ? { FFPROBE_PATH: ffprobePath } : {}),
       },
     },
     {

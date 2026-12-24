@@ -64,6 +64,7 @@ export function mapGift(raw: Record<string, unknown>): Gift {
     upgradedAt: typeof raw.upgradedAt === "string" ? raw.upgradedAt : null,
     voiceDurationMs: typeof raw.voiceDurationMs === "number" ? raw.voiceDurationMs : null,
     hasStoredVoice: Boolean(raw.hasStoredVoice),
+    hasFinalMix: Boolean(raw.hasFinalMix),
     ...(typeof raw.emailSent === "boolean" ? { emailSent: raw.emailSent } : {}),
   };
 }
@@ -282,6 +283,25 @@ export function createApiClient(options: ApiClientOptions) {
     return response.blob();
   }
 
+  async function loadGiftMix(
+    giftId: string,
+    access: AudioAccessOptions = {},
+  ): Promise<Blob | null> {
+    if (!apiEnabled || giftId === DEMO_GIFT_ID) {
+      return null;
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/gifts/${encodeURIComponent(giftId)}/mix${audioQuery(access)}`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return response.blob();
+  }
+
   async function loadManagement(token: string): Promise<ManagementData | null> {
     if (!apiEnabled || token === DEMO_MANAGE_TOKEN) {
       const gift = getMockGiftByToken(token);
@@ -437,6 +457,7 @@ export function createApiClient(options: ApiClientOptions) {
     loadGiftForRecipient,
     verifyGiftPin,
     loadGiftAudio,
+    loadGiftMix,
     loadManagement,
     deleteManagedGift,
     sendManagementEmail,
@@ -455,6 +476,7 @@ export const publishGift = defaultClient.publishGift;
 export const loadGiftForRecipient = defaultClient.loadGiftForRecipient;
 export const verifyGiftPin = defaultClient.verifyGiftPin;
 export const loadGiftAudio = defaultClient.loadGiftAudio;
+export const loadGiftMix = defaultClient.loadGiftMix;
 export const loadManagement = defaultClient.loadManagement;
 export const deleteManagedGift = defaultClient.deleteManagedGift;
 export const sendManagementEmail = defaultClient.sendManagementEmail;

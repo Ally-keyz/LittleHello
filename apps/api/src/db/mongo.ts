@@ -48,6 +48,8 @@ export interface GiftDoc {
   voiceDurationMs: number | null;
   hasStoredVoice: boolean;
   audio: StoredAudio | null;
+  /** Server-rendered final mix (MP3) stored in GridFS, when available. */
+  mix: StoredAudio | null;
 }
 
 export interface ReplyDoc {
@@ -226,6 +228,10 @@ export class MongoStore {
       }
       if (gift.audio) {
         await this.deleteAudio(gift.audio.fileId);
+        audioFiles += 1;
+      }
+      if (gift.mix) {
+        await this.deleteAudio(gift.mix.fileId);
         audioFiles += 1;
       }
       await gifts.deleteOne({ _id: gift._id });

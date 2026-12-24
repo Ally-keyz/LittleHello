@@ -10,6 +10,7 @@ import {
   API_ENABLED,
   loadGiftAudio,
   loadGiftForRecipient,
+  loadGiftMix,
   verifyGiftPin,
   type PinVerificationResult,
 } from "../lib/api.js";
@@ -68,10 +69,18 @@ export function GiftPage() {
   }, [giftId, useLocal]);
 
   // Local/demo recordings load immediately. API recordings stay private
-  // until a successful PIN check issues an audio token.
-  const audioKey = gift && gift.hasStoredVoice && (useLocal || pinVerified) ? gift.id : null;
+  // until a successful PIN check issues an audio token. When the API rendered
+  // a server-side final mix, prefer it (single premixed track with prelude and
+  // ducking baked in); otherwise the browser mixes voice + melody live.
+  const usePremix = !useLocal && Boolean(gift?.hasFinalMix);
+  const audioKey =
+    gift && (useLocal ? gift.hasStoredVoice : pinVerified && (usePremix || gift.hasStoredVoice))
+      ? gift.id
+      : null;
   const audio = useAudioBlob(audioKey, (id) =>
-    loadGiftAudio(id, useLocal ? {} : { audioToken }),
+    usePremix
+      ? loadGiftMix(id, { audioToken })
+      : loadGiftAudio(id, useLocal ? {} : { audioToken }),
   );
 
   if (loading) {
@@ -114,9 +123,10 @@ export function GiftPage() {
     );
   }
 
+  const voiceDurationMs = (gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) + (usePremix ? 1200 : 0);
   const voice: VoiceSource = audio.blob
     ? { kind: "blob", blob: audio.blob }
-    : { kind: "placeholder", durationSec: (gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) / 1000 };
+    : { kind: "placeholder", durationSec: voiceDurationMs / 1000 };
 
   const handleOpen = (): void => {
     if (!useLocal) {
@@ -144,7 +154,8 @@ export function GiftPage() {
       id="main-content"
       gift={gift}
       voice={voice}
-      durationHintMs={gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS}
+      durationHintMs={voiceDurationMs}
+      premixed={usePremix}
       onOpen={useLocal ? handleOpen : undefined}
       onVerifyPin={handleVerifyPin}
     />

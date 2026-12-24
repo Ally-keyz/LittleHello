@@ -21,6 +21,7 @@ import type {
 import { sniffAudioMime } from "../lib/audioSniff.js";
 import type { EmailProvider } from "../lib/email.js";
 import { buildGiftCreatedEmail, buildManagementReminderEmail } from "../lib/emailTemplates.js";
+import type { FinalMixService } from "../lib/mixService.js";
 import {
   createAudioToken,
   createGiftPin,
@@ -33,9 +34,12 @@ import {
   verifyAudioToken,
   verifyPinHash,
 } from "../lib/security.js";
+import type { GiftRealtime } from "../realtime.js";
 
 interface RegisterGiftRoutesOptions {
   store: MongoStore;
+  realtime: GiftRealtime;
+  finalMix: FinalMixService | null;
   maxAudioBytes: number;
   appSecret: string;
   email: EmailProvider;
@@ -179,6 +183,7 @@ function serializePublicGift(doc: GiftDoc) {
     upgradedAt: doc.upgradedAt ? doc.upgradedAt.toISOString() : null,
     voiceDurationMs: doc.voiceDurationMs,
     hasStoredVoice: doc.hasStoredVoice,
+    hasFinalMix: Boolean(doc.mix),
   };
 }
 
@@ -283,7 +288,7 @@ function giftAudioAuthorized(
 }
 
 export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRoutesOptions): void {
-  const { store, maxAudioBytes, appSecret, email, publicUrl } = options;
+  const { store, realtime, finalMix, maxAudioBytes, appSecret, email, publicUrl } = options;
 
   app.post("/api/v1/gifts", async (request, reply) => {
     const { fields, audio } = await readMultipart(request, maxAudioBytes);
@@ -327,11 +332,34 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     const pinSalt = createOpaqueToken(16);
     const managementToken = createOpaqueToken(32);
     let storedAudio: StoredAudio | null = null;
+    let storedMix: StoredAudio | null = null;
     if (audio && sniffedMime) {
       storedAudio = await store.putAudio(`gift-${id}`, audio.bytes, sniffedMime, {
         giftId: id,
         kind: "voice",
       });
+      if (finalMix) {
+        try {
+          const mixBytes = await finalMix.createFinalMix({
+            voiceBytes: audio.bytes,
+            voiceMimeType: sniffedMime,
+            voiceDurationMs: data.voiceDurationMs ?? null,
+            musicVolume: data.musicVolume,
+            voiceVolume: data.voiceVolume,
+            melodySlug: data.melodySlug,
+            melodyExternal: data.melodyExternal ?? null,
+          });
+          storedMix = await store.putAudio(`mix-${id}`, mixBytes, "audio/mpeg", {
+            giftId: id,
+            kind: "mix",
+          });
+        } catch (error) {
+          request.log.warn(
+            { err: error, giftId: id },
+            "Final mix failed; gift will use the live browser mixer",
+          );
+        }
+      }
     }
 
     const doc: GiftDoc = {
@@ -362,11 +390,13 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       voiceDurationMs: data.voiceDurationMs ?? null,
       hasStoredVoice: Boolean(storedAudio),
       audio: storedAudio,
+      mix: storedMix,
     };
     try {
       await (await store.gifts()).insertOne(doc);
     } catch (error) {
       await store.deleteAudio(storedAudio?.fileId);
+      await store.deleteAudio(storedMix?.fileId);
       throw error;
     }
 
@@ -435,6 +465,34 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       .send(audio.bytes);
   });
 
+  // Server-rendered final mix (voice + melody with prelude and ducking).
+  // Same auth as raw audio: audio token from /open or the management token.
+  app.get("/api/v1/gifts/:id/mix", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const gift = await (await store.gifts()).findOne({
+      _id: id,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!gift || !gift.mix) {
+      return reply.code(404).send({ error: "not_found", message: "No final mix found." });
+    }
+    if (!giftAudioAuthorized(request.query as AudioAuthQuery, gift, appSecret)) {
+      return reply.code(401).send({
+        error: "unauthorized",
+        message: "Verify the PIN to listen to this gift.",
+      });
+    }
+    const audio = await store.getAudio(gift.mix.fileId);
+    if (!audio) {
+      return reply.code(404).send({ error: "not_found", message: "No final mix found." });
+    }
+    return reply
+      .header("Content-Type", audio.mimeType)
+      .header("Content-Length", String(audio.bytes.length))
+      .header("Cache-Control", "private, max-age=3600")
+      .send(audio.bytes);
+  });
+
   app.post("/api/v1/gifts/:id/open", async (request, reply) => {
     const { id } = request.params as { id: string };
     const parsed = openGiftSchema.safeParse(request.body);
@@ -464,10 +522,18 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       ],
       { returnDocument: "after" },
     );
+    const openCount = updated?.openCount ?? gift.openCount + 1;
+    const firstOpenedAt = updated?.firstOpenedAt ?? gift.firstOpenedAt ?? now;
+    const lastOpenedAt = updated?.lastOpenedAt ?? now;
+    realtime.emitGiftOpened(id, {
+      openCount,
+      firstOpenedAt: firstOpenedAt.toISOString(),
+      lastOpenedAt: lastOpenedAt.toISOString(),
+    });
     const audioToken = createAudioToken(id, appSecret, options.audioTokenTtlSeconds, now.getTime());
     return reply.send({
       ok: true,
-      openCount: updated?.openCount ?? gift.openCount + 1,
+      openCount,
       audioToken: audioToken.token,
       audioTokenExpiresAt: audioToken.expiresAt.toISOString(),
     });
@@ -553,7 +619,9 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       audio: storedAudio,
     };
     await (await store.replies()).insertOne(doc);
-    return reply.code(201).send(serializeReply(doc, deleteToken));
+    const payload = serializeReply(doc, deleteToken);
+    realtime.emitReplyCreated(id, serializeReply(doc));
+    return reply.code(201).send(payload);
   });
 
   app.post("/api/v1/replies/:id/delete", async (request, reply) => {
@@ -569,6 +637,7 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     }
     await store.deleteAudio(replyDoc.audio?.fileId);
     await replies.deleteOne({ _id: id });
+    realtime.emitReplyDeleted(replyDoc.giftId, id);
     return reply.send({ ok: true });
   });
 
@@ -660,7 +729,9 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     }
     await (await store.replies()).deleteMany({ giftId: gift._id });
     await store.deleteAudio(gift.audio?.fileId);
+    await store.deleteAudio(gift.mix?.fileId);
     await gifts.deleteOne({ _id: gift._id });
+    realtime.emitGiftDeleted(gift._id);
     return reply.send({ ok: true });
   });
 }

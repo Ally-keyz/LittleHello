@@ -41,6 +41,15 @@ const envSchema = z
       .min(1024, "MAX_AUDIO_BYTES must be at least 1024.")
       .default(LIMITS.uploadBytesMax),
 
+    // Server-side final mix (FFmpeg). If the binary is unavailable, publishing
+    // still succeeds and the browser falls back to its live mixer.
+    FFMPEG_PATH: z.string().trim().min(1).default("ffmpeg"),
+    FFPROBE_PATH: z.string().trim().min(1).default("ffprobe"),
+    FINAL_MIX_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((value) => value === "true"),
+
     // Server-side secret used to pepper PIN hashes, encrypt PINs at rest and
     // sign short-lived audio tokens. Required in production.
     APP_SECRET: z
