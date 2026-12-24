@@ -1,0 +1,31 @@
+# Local services for LittleHello: MongoDB (gifts, replies, GridFS audio).
+#
+# Auth is enabled by default to match .env.example. Override the credentials
+# in `.env` for anything beyond local development. A locally installed
+# MongoDB service on 127.0.0.1:27017 also works — point MONGODB_URI at it.
+name: littlehello
+
+services:
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-littlehello}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-littlehello-dev-secret-change-me}
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - littlehello-mongo:/data/db
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mongosh -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --quiet --eval 'db.adminCommand({ping:1}).ok'",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  littlehello-mongo:

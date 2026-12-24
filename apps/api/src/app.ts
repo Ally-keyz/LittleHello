@@ -1,0 +1,132 @@
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyServerOptions,
+} from "fastify";
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import multipart from "@fastify/multipart";
+import rateLimit from "@fastify/rate-limit";
+import type { AppEnv } from "./config/env.js";
+import { MongoStore } from "./db/mongo.js";
+import { createEmailProvider, type EmailProvider } from "./lib/email.js";
+import { createMongoRateLimitStore } from "./lib/rateLimitStore.js";
+import { scheduleExpiredPurge } from "./jobs/purgeExpired.js";
+import { registerGiftRoutes } from "./routes/gifts.js";
+import { registerHealthRoute } from "./routes/health.js";
+
+export interface BuildAppOptions {
+  env: AppEnv;
+  /** Pass `false` in tests to keep output quiet. */
+  logger?: FastifyServerOptions["logger"];
+  /** Override the email provider (tests use a capturing provider). */
+  emailProvider?: EmailProvider;
+}
+
+function defaultLoggerOptions(env: AppEnv): FastifyServerOptions["logger"] {
+  if (env.NODE_ENV === "test") {
+    return false;
+  }
+  if (env.NODE_ENV === "development") {
+    return {
+      level: "debug",
+      transport: {
+        target: "pino-pretty",
+        options: { colorize: true, translateTime: "SYS:HH:MM:ss", ignore: "pid,hostname" },
+      },
+    };
+  }
+  return { level: "info" };
+}
+
+function isLocalDevelopmentOrigin(origin: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+}
+
+/**
+ * Build the Fastify application without listening. Keeping this separate
+ * from `server.ts` makes routes testable with `app.inject()`.
+ */
+export async function buildApp({ env, logger, emailProvider }: BuildAppOptions): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: logger ?? defaultLoggerOptions(env),
+    trustProxy: env.NODE_ENV === "production",
+    bodyLimit: 64 * 1024,
+    requestIdHeader: "x-request-id",
+  });
+
+  const store = new MongoStore(env.MONGODB_URI);
+  const email = emailProvider ?? createEmailProvider(env, app.log);
+
+  await app.register(helmet, { crossOriginResourcePolicy: { policy: "cross-origin" } });
+  await app.register(cors, {
+    origin: (origin, callback) => {
+      // Same-origin/curl requests have no Origin header; browsers get CORS
+      // headers from the configured web origin (and local dev ports in dev).
+      const allowed =
+        origin === undefined ||
+        origin === env.WEB_ORIGIN ||
+        (env.NODE_ENV !== "production" && isLocalDevelopmentOrigin(origin));
+      callback(null, allowed);
+    },
+    methods: ["GET", "POST", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type"],
+  });
+  await app.register(rateLimit, {
+    max: env.RATE_LIMIT_MAX,
+    timeWindow: env.RATE_LIMIT_WINDOW,
+    store: createMongoRateLimitStore(store),
+  });
+  await app.register(multipart, {
+    limits: {
+      fileSize: env.MAX_AUDIO_BYTES,
+      files: 1,
+      fields: 20,
+    },
+  });
+
+  // Echo the request id so logs and clients can correlate a request.
+  app.addHook("onSend", async (request, reply, payload) => {
+    reply.header("x-request-id", String(request.id));
+    return payload;
+  });
+
+  registerHealthRoute(app, store);
+  registerGiftRoutes(app, {
+    store,
+    maxAudioBytes: env.MAX_AUDIO_BYTES,
+    appSecret: env.APP_SECRET,
+    email,
+    publicUrl: env.APP_PUBLIC_URL,
+    audioTokenTtlSeconds: env.AUDIO_TOKEN_TTL_SECONDS,
+    pinMaxAttempts: env.PIN_MAX_ATTEMPTS,
+    pinLockMs: env.PIN_LOCK_MINUTES * 60_000,
+  });
+
+  const stopPurge = scheduleExpiredPurge(store, env.PURGE_INTERVAL_MINUTES, app.log);
+
+  app.addHook("onClose", async () => {
+    stopPurge();
+    await store.close();
+  });
+
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    const statusCode = typeof error.statusCode === "number" ? error.statusCode : 500;
+    if (statusCode === 413 || error.code === "FST_REQ_FILE_TOO_LARGE") {
+      return reply.code(413).send({
+        error: "file_too_large",
+        message: "That audio file is too large.",
+      });
+    }
+    if (statusCode >= 400 && statusCode < 500) {
+      return reply.code(statusCode).send({
+        error: error.code ?? "request_error",
+        message: error.message,
+      });
+    }
+    request.log.error({ err: error, requestId: request.id }, "Unhandled request error");
+    return reply.code(500).send({ error: "server_error", message: "Something went wrong." });
+  });
+
+  return app;
+}

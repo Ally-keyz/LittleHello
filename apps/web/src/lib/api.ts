@@ -1,0 +1,463 @@
+import type { Occasion, Plan } from "@littlehello/shared";
+import type { RecordedAudio } from "./useRecorder.js";
+import type { ExternalMelody } from "./melodyCatalog.js";
+import type { Gift, Reply, ReplyKind } from "./models.js";
+import { audioKeys, deleteGiftAudio, deleteMockAudio, getMockAudio, putMockAudio } from "./mock/audioStore.js";
+import { DEMO_GIFT_ID, DEMO_MANAGE_TOKEN } from "./mock/demo.js";
+import {
+  addMockReply,
+  createMockGift,
+  deleteMockGift,
+  deleteMockReply,
+  getMockGift,
+  getMockGiftByToken,
+  getRepliesForGift,
+  recordMockGiftOpen,
+} from "./mock/store.js";
+
+const DEFAULT_API_BASE = "http://127.0.0.1:3001";
+
+/** Vitest uses the local mock store; dev/preview/production use the API. */
+export const API_ENABLED = import.meta.env.MODE !== "test";
+
+async function responseError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: unknown };
+    if (typeof body.message === "string" && body.message.length > 0) {
+      return body.message;
+    }
+  } catch {
+    // ignore non-JSON errors
+  }
+  return `Request failed (${response.status})`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+export function mapGift(raw: Record<string, unknown>): Gift {
+  const melodyExternal = raw.melodyExternal;
+  return {
+    id: String(raw.id ?? ""),
+    managementToken: typeof raw.managementToken === "string" ? raw.managementToken : "",
+    pin: typeof raw.pin === "string" ? raw.pin : "",
+    occasion: raw.occasion as Occasion,
+    plan: raw.plan as Plan,
+    recipientName: String(raw.recipientName ?? ""),
+    senderName: String(raw.senderName ?? ""),
+    dedication: String(raw.dedication ?? ""),
+    senderEmail: typeof raw.senderEmail === "string" ? raw.senderEmail : "",
+    melodySlug: String(raw.melodySlug ?? "none"),
+    melodyExternal:
+      melodyExternal && typeof melodyExternal === "object"
+        ? (melodyExternal as ExternalMelody)
+        : null,
+    musicVolume: Number(raw.musicVolume ?? 0.35),
+    voiceVolume: Number(raw.voiceVolume ?? 1),
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    publishedAt: String(raw.publishedAt ?? new Date().toISOString()),
+    expiresAt: String(raw.expiresAt ?? new Date().toISOString()),
+    firstOpenedAt: typeof raw.firstOpenedAt === "string" ? raw.firstOpenedAt : null,
+    lastOpenedAt: typeof raw.lastOpenedAt === "string" ? raw.lastOpenedAt : null,
+    openCount: Number(raw.openCount ?? 0),
+    upgradedAt: typeof raw.upgradedAt === "string" ? raw.upgradedAt : null,
+    voiceDurationMs: typeof raw.voiceDurationMs === "number" ? raw.voiceDurationMs : null,
+    hasStoredVoice: Boolean(raw.hasStoredVoice),
+    ...(typeof raw.emailSent === "boolean" ? { emailSent: raw.emailSent } : {}),
+  };
+}
+
+export function mapReply(raw: Record<string, unknown>): Reply {
+  return {
+    id: String(raw.id ?? ""),
+    giftId: String(raw.giftId ?? ""),
+    kind: raw.kind as ReplyKind,
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    ...(typeof raw.text === "string" ? { text: raw.text } : {}),
+    ...(typeof raw.emoji === "string" ? { emoji: raw.emoji } : {}),
+    ...(typeof raw.audioDurationMs === "number" ? { audioDurationMs: raw.audioDurationMs } : {}),
+    deleteToken: typeof raw.deleteToken === "string" ? raw.deleteToken : "",
+  };
+}
+
+export interface PublishGiftInput {
+  occasion: Occasion;
+  plan: Plan;
+  recipientName: string;
+  senderName: string;
+  dedication: string;
+  senderEmail: string;
+  melodySlug: string;
+  melodyExternal: ExternalMelody | null;
+  musicVolume: number;
+  voiceVolume: number;
+  voiceDurationMs: number | null;
+  audio: RecordedAudio | null;
+}
+
+export type PinVerificationResult =
+  | { ok: true; audioToken: string | null }
+  | { ok: false; message?: string };
+
+export interface ManagementData {
+  gift: Gift;
+  replies: Reply[];
+}
+
+export interface CreateReplyInput {
+  giftId: string;
+  pin?: string;
+  kind: ReplyKind;
+  text?: string;
+  emoji?: string;
+  audio?: { blob: Blob; mimeType: string; fileName?: string } | null;
+  audioDurationMs?: number;
+}
+
+export interface AudioAccessOptions {
+  /** Short-lived token returned by a successful PIN check. */
+  audioToken?: string | null;
+  /** Private management token (sender's management page). */
+  manageToken?: string | null;
+}
+
+export interface ApiClientOptions {
+  baseUrl: string;
+  apiEnabled: boolean;
+  fetchImpl?: typeof fetch;
+}
+
+function uploadBlob(blob: Blob, fallbackType: string): Blob {
+  return blob.type.length > 0 ? blob : new Blob([blob], { type: fallbackType || "audio/webm" });
+}
+
+function audioQuery(options: AudioAccessOptions): string {
+  const params = new URLSearchParams();
+  if (options.audioToken) {
+    params.set("token", options.audioToken);
+  } else if (options.manageToken) {
+    params.set("manage", options.manageToken);
+  }
+  const query = params.toString();
+  return query.length > 0 ? `?${query}` : "";
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+/**
+ * Builds the web data layer. In API mode every call goes to the Fastify
+ * server; in local mode (Vitest, demo routes) the same interface is backed by
+ * the mock store in localStorage + IndexedDB.
+ */
+export function createApiClient(options: ApiClientOptions) {
+  const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  const apiEnabled = options.apiEnabled;
+  const fetchImpl: typeof fetch =
+    options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+
+  const isLocalGift = (giftId: string): boolean =>
+    !apiEnabled || giftId === DEMO_GIFT_ID;
+
+  async function publishGift(input: PublishGiftInput): Promise<Gift> {
+    if (!apiEnabled) {
+      const gift = createMockGift({
+        occasion: input.occasion,
+        plan: input.plan,
+        recipientName: input.recipientName,
+        senderName: input.senderName,
+        dedication: input.dedication,
+        senderEmail: input.senderEmail,
+        melodySlug: input.melodySlug,
+        melodyExternal: input.melodyExternal,
+        musicVolume: input.musicVolume,
+        voiceVolume: input.voiceVolume,
+        voiceDurationMs: input.voiceDurationMs,
+        hasStoredVoice: Boolean(input.audio),
+      });
+      if (input.audio) {
+        await putMockAudio(audioKeys.gift(gift.id), input.audio.blob);
+      }
+      return gift;
+    }
+
+    const metadata = {
+      occasion: input.occasion,
+      plan: input.plan,
+      recipientName: input.recipientName,
+      senderName: input.senderName,
+      dedication: input.dedication,
+      senderEmail: input.senderEmail,
+      melodySlug: input.melodySlug,
+      melodyExternal: input.melodyExternal,
+      musicVolume: input.musicVolume,
+      voiceVolume: input.voiceVolume,
+      voiceDurationMs: input.voiceDurationMs,
+    };
+    const form = new FormData();
+    form.set("metadata", JSON.stringify(metadata));
+    if (input.audio) {
+      form.set(
+        "audio",
+        uploadBlob(input.audio.blob, input.audio.mimeType),
+        input.audio.fileName ?? "voice-note",
+      );
+    }
+    const response = await fetchImpl(`${baseUrl}/api/v1/gifts`, {
+      method: "POST",
+      body: form,
+    });
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return mapGift(asRecord(await response.json()));
+  }
+
+  async function loadGiftForRecipient(giftId: string): Promise<Gift | null> {
+    if (isLocalGift(giftId)) {
+      return getMockGift(giftId);
+    }
+    const response = await fetchImpl(`${baseUrl}/api/v1/gifts/${encodeURIComponent(giftId)}`);
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return mapGift(asRecord(await response.json()));
+  }
+
+  async function verifyGiftPin(giftId: string, pin: string): Promise<PinVerificationResult> {
+    if (isLocalGift(giftId)) {
+      const gift = getMockGift(giftId);
+      if (!gift || gift.pin !== pin) {
+        return { ok: false };
+      }
+      recordMockGiftOpen(giftId);
+      return { ok: true, audioToken: null };
+    }
+    const response = await fetchImpl(`${baseUrl}/api/v1/gifts/${encodeURIComponent(giftId)}/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin }),
+    });
+    if (response.status === 401 || response.status === 404 || response.status === 429) {
+      let message: string | undefined;
+      try {
+        const body = (await response.json()) as { message?: unknown };
+        if (typeof body.message === "string") {
+          message = body.message;
+        }
+      } catch {
+        // ignore
+      }
+      return message ? { ok: false, message } : { ok: false };
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const body = asRecord(await response.json());
+    return {
+      ok: true,
+      audioToken: typeof body.audioToken === "string" ? body.audioToken : null,
+    };
+  }
+
+  async function loadGiftAudio(
+    giftId: string,
+    access: AudioAccessOptions = {},
+  ): Promise<Blob | null> {
+    if (isLocalGift(giftId)) {
+      return getMockAudio(audioKeys.gift(giftId));
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/gifts/${encodeURIComponent(giftId)}/audio${audioQuery(access)}`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return response.blob();
+  }
+
+  async function loadManagement(token: string): Promise<ManagementData | null> {
+    if (!apiEnabled || token === DEMO_MANAGE_TOKEN) {
+      const gift = getMockGiftByToken(token);
+      if (!gift) {
+        return null;
+      }
+      return { gift, replies: getRepliesForGift(gift.id) };
+    }
+    const response = await fetchImpl(`${baseUrl}/api/v1/manage/${encodeURIComponent(token)}`);
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    const rawReplies = Array.isArray(data.replies) ? data.replies : [];
+    return {
+      gift: mapGift(asRecord(data.gift)),
+      replies: rawReplies.map((item) => mapReply(asRecord(item))),
+    };
+  }
+
+  async function deleteManagedGift(
+    token: string,
+    giftId: string,
+    replyIds: string[],
+  ): Promise<void> {
+    if (!apiEnabled || token === DEMO_MANAGE_TOKEN) {
+      if (token !== DEMO_MANAGE_TOKEN) {
+        deleteMockGift(giftId);
+        await deleteGiftAudio(giftId, replyIds);
+      }
+      return;
+    }
+    const response = await fetchImpl(`${baseUrl}/api/v1/manage/${encodeURIComponent(token)}`, {
+      method: "DELETE",
+    });
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+  }
+
+  async function sendManagementEmail(token: string): Promise<{ sentTo: string }> {
+    if (!apiEnabled || token === DEMO_MANAGE_TOKEN) {
+      const gift = getMockGiftByToken(token);
+      return { sentTo: gift?.senderEmail ?? "" };
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/manage/${encodeURIComponent(token)}/email`,
+      { method: "POST" },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const body = asRecord(await response.json());
+    return { sentTo: typeof body.sentTo === "string" ? body.sentTo : "" };
+  }
+
+  async function createReplyForGift(input: CreateReplyInput): Promise<Reply> {
+    const useMock = isLocalGift(input.giftId) || input.giftId === "preview";
+    if (useMock) {
+      const reply = addMockReply({
+        giftId: input.giftId,
+        kind: input.kind,
+        text: input.text,
+        emoji: input.emoji,
+        audioDurationMs: input.audioDurationMs,
+      });
+      if (input.audio) {
+        await putMockAudio(audioKeys.reply(reply.id), input.audio.blob);
+      }
+      return reply;
+    }
+
+    const form = new FormData();
+    form.set("pin", input.pin ?? "");
+    form.set("kind", input.kind);
+    if (input.text !== undefined) {
+      form.set("text", input.text);
+    }
+    if (input.emoji !== undefined) {
+      form.set("emoji", input.emoji);
+    }
+    if (input.audioDurationMs !== undefined) {
+      form.set("audioDurationMs", String(input.audioDurationMs));
+    }
+    if (input.audio) {
+      form.set(
+        "audio",
+        uploadBlob(input.audio.blob, input.audio.mimeType),
+        input.audio.fileName ?? "reply",
+      );
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/gifts/${encodeURIComponent(input.giftId)}/replies`,
+      { method: "POST", body: form },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return mapReply(asRecord(await response.json()));
+  }
+
+  async function deleteReplyForGift(
+    giftId: string,
+    replyId: string,
+    deleteToken: string,
+  ): Promise<void> {
+    const useMock = isLocalGift(giftId) || giftId === "preview";
+    if (useMock) {
+      const removed = deleteMockReply(replyId, deleteToken);
+      if (!removed) {
+        throw new Error("Reply not found");
+      }
+      await deleteMockAudio([audioKeys.reply(replyId)]);
+      return;
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/replies/${encodeURIComponent(replyId)}/delete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deleteToken }),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+  }
+
+  async function loadReplyAudio(
+    replyId: string,
+    options: AudioAccessOptions & { isDemo?: boolean } = {},
+  ): Promise<Blob | null> {
+    if (!apiEnabled || options.isDemo) {
+      return getMockAudio(audioKeys.reply(replyId));
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/replies/${encodeURIComponent(replyId)}/audio${audioQuery(options)}`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return response.blob();
+  }
+
+  return {
+    publishGift,
+    loadGiftForRecipient,
+    verifyGiftPin,
+    loadGiftAudio,
+    loadManagement,
+    deleteManagedGift,
+    sendManagementEmail,
+    createReplyForGift,
+    deleteReplyForGift,
+    loadReplyAudio,
+  };
+}
+
+const defaultClient = createApiClient({
+  baseUrl: import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE,
+  apiEnabled: API_ENABLED,
+});
+
+export const publishGift = defaultClient.publishGift;
+export const loadGiftForRecipient = defaultClient.loadGiftForRecipient;
+export const verifyGiftPin = defaultClient.verifyGiftPin;
+export const loadGiftAudio = defaultClient.loadGiftAudio;
+export const loadManagement = defaultClient.loadManagement;
+export const deleteManagedGift = defaultClient.deleteManagedGift;
+export const sendManagementEmail = defaultClient.sendManagementEmail;
+export const createReplyForGift = defaultClient.createReplyForGift;
+export const deleteReplyForGift = defaultClient.deleteReplyForGift;
+export const loadReplyAudio = defaultClient.loadReplyAudio;

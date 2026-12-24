@@ -1,0 +1,221 @@
+@import "tailwindcss";
+
+/*
+ * LittleHello design tokens (Tailwind v4 theme).
+ * White backgrounds, deep-orange accents, black text, rounded-xl corners.
+ * Fonts match https://motion.dev: TASA Orbiter + Geist Mono.
+ */
+@theme {
+  --font-display: "TASA Orbiter Variable", "TASA Orbiter", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "TASA Orbiter Variable", "TASA Orbiter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif;
+
+  --color-bg: #ffffff;
+  --color-paper: #faf7f4;
+  --color-surface: #ffffff;
+  --color-surface-raised: #faf7f4;
+  --color-surface-soft: #f4eee8;
+  --color-ink: #0b0908;
+  --color-ink-muted: #6b5e57;
+  --color-border: #e7dcd5;
+  --color-border-strong: #8f8078;
+
+  --color-accent: #c2410c;
+  --color-accent-fill: #f25a1c;
+  --color-accent-fill-hover: #e85212;
+  --color-accent-strong: #9e3409;
+  --color-accent-soft: #fff1e8;
+  --color-on-accent: #0b0908;
+  --color-focus-ring: #c2410c;
+
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-success: #1e7a52;
+  --color-success-soft: #e6f4ec;
+
+  --radius-xl: 0.75rem;
+
+  --animate-envelope-float: envelope-float 4s ease-in-out infinite alternate;
+  --animate-confetti-life: confetti-life 2200ms ease-out both;
+  --animate-eq-bounce: eq-bounce 0.8s ease-in-out infinite alternate;
+  --animate-recorder-pulse: recorder-pulse 1.5s ease-in-out infinite;
+  --animate-recorder-spin: recorder-spin 0.8s linear infinite;
+  --animate-gift-loader: gift-loader 1.2s ease-in-out infinite;
+
+  @keyframes envelope-float {
+    from {
+      transform: translateY(0);
+    }
+    to {
+      transform: translateY(-6px);
+    }
+  }
+
+  @keyframes confetti-life {
+    0% {
+      opacity: 0;
+    }
+    8% {
+      opacity: 1;
+    }
+    82% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes eq-bounce {
+    from {
+      transform: scaleY(0.45);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  @keyframes recorder-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.78);
+    }
+  }
+
+  @keyframes recorder-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes gift-loader {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(0.82);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+}
+
+/*
+ * Raw aliases for SVG paint attributes / inline styles that still reference
+ * CSS custom properties (kept in sync with the Tailwind theme above).
+ */
+@layer base {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --paper: #faf7f4;
+    --ink: #0b0908;
+    --ink-muted: #6b5e57;
+    --accent: #c2410c;
+    --accent-fill: #f25a1c;
+    --accent-strong: #9e3409;
+    --accent-soft: #fff1e8;
+    --border: #e7dcd5;
+    --border-strong: #8f8078;
+    --danger: #b42318;
+    --danger-soft: #fdecea;
+    --success: #1e7a52;
+    --success-soft: #e6f4ec;
+    --focus-ring: #c2410c;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background: var(--white, #ffffff);
+    scrollbar-color: var(--color-accent-fill) var(--color-paper);
+  }
+
+  body {
+    margin: 0;
+    min-width: 320px;
+    min-height: 100dvh;
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-body);
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+
+  ::selection {
+    background: var(--color-accent-fill);
+    color: var(--color-on-accent);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-focus-ring);
+    outline-offset: 3px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

@@ -1,0 +1,247 @@
+import { buffer as streamToBuffer } from "node:stream/consumers";
+import { GridFSBucket, MongoClient, ObjectId, type Collection, type Db } from "mongodb";
+import type { Occasion, Plan } from "@littlehello/shared";
+
+export interface ExternalMelodyDoc {
+  id: string;
+  slug: string;
+  title: string;
+  artist: string;
+  previewUrl: string;
+  durationMs: number;
+  source: "APPLE_PREVIEW";
+}
+
+export interface StoredAudio {
+  fileId: ObjectId;
+  mimeType: string;
+  bytes: number;
+}
+
+export interface GiftDoc {
+  _id: string;
+  occasion: Occasion;
+  plan: Plan;
+  recipientName: string;
+  senderName: string;
+  dedication: string;
+  senderEmail: string;
+  melodySlug: string;
+  melodyExternal: ExternalMelodyDoc | null;
+  musicVolume: number;
+  voiceVolume: number;
+  /** Peppered HMAC hash of the PIN — never the plaintext PIN. */
+  pinHash: string;
+  pinSalt: string;
+  /** AES-256-GCM encrypted PIN so the sender can re-read it on the management page. */
+  pinEncrypted: string;
+  pinFailedAttempts: number;
+  pinLockedUntil: Date | null;
+  managementTokenHash: string;
+  createdAt: Date;
+  publishedAt: Date;
+  expiresAt: Date;
+  firstOpenedAt: Date | null;
+  lastOpenedAt: Date | null;
+  openCount: number;
+  upgradedAt: Date | null;
+  voiceDurationMs: number | null;
+  hasStoredVoice: boolean;
+  audio: StoredAudio | null;
+}
+
+export interface ReplyDoc {
+  _id: string;
+  giftId: string;
+  kind: "VOICE" | "TEXT" | "REACTION";
+  createdAt: Date;
+  text?: string;
+  emoji?: string;
+  audioDurationMs?: number;
+  deleteTokenHash: string;
+  audio: StoredAudio | null;
+}
+
+export interface RateLimitDoc {
+  _id: string;
+  current: number;
+  expiresAt: Date;
+}
+
+export interface PurgeResult {
+  gifts: number;
+  replies: number;
+  audioFiles: number;
+}
+
+function databaseNameFromUri(uri: string): string {
+  try {
+    const parsed = new URL(uri);
+    const name = parsed.pathname.replace(/^\//, "").trim();
+    return name || "littlehello";
+  } catch {
+    return "littlehello";
+  }
+}
+
+/**
+ * MongoDB persistence for gifts, replies, audio (GridFS) and rate limits.
+ * Connection is lazy so health checks can run before the database is needed.
+ */
+export class MongoStore {
+  private readonly uri: string;
+  private readonly dbName: string;
+  private client: MongoClient | null = null;
+  private database: Db | null = null;
+  private bucket: GridFSBucket | null = null;
+  private connecting: Promise<Db> | null = null;
+
+  constructor(uri: string, dbName?: string) {
+    this.uri = uri;
+    this.dbName = dbName ?? databaseNameFromUri(uri);
+  }
+
+  async db(): Promise<Db> {
+    if (this.database) {
+      return this.database;
+    }
+    if (!this.connecting) {
+      this.connecting = (async () => {
+        const client = new MongoClient(this.uri, { serverSelectionTimeoutMS: 5000 });
+        await client.connect();
+        const database = client.db(this.dbName);
+        await database.collection("gifts").createIndex({ managementTokenHash: 1 }, { unique: true });
+        await database.collection("gifts").createIndex({ expiresAt: 1 });
+        await database.collection("replies").createIndex({ giftId: 1, createdAt: 1 });
+        await database
+          .collection<RateLimitDoc>("rate_limits")
+          .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+        this.client = client;
+        this.database = database;
+        this.bucket = new GridFSBucket(database, { bucketName: "audio" });
+        return database;
+      })();
+    }
+    try {
+      return await this.connecting;
+    } catch (error) {
+      this.connecting = null;
+      throw error;
+    }
+  }
+
+  async ping(): Promise<void> {
+    const database = await this.db();
+    await database.command({ ping: 1 });
+  }
+
+  async gifts(): Promise<Collection<GiftDoc>> {
+    return (await this.db()).collection<GiftDoc>("gifts");
+  }
+
+  async replies(): Promise<Collection<ReplyDoc>> {
+    return (await this.db()).collection<ReplyDoc>("replies");
+  }
+
+  async rateLimits(): Promise<Collection<RateLimitDoc>> {
+    return (await this.db()).collection<RateLimitDoc>("rate_limits");
+  }
+
+  async putAudio(
+    filename: string,
+    bytes: Buffer,
+    mimeType: string,
+    metadata: Record<string, unknown>,
+  ): Promise<StoredAudio> {
+    await this.db();
+    if (!this.bucket) {
+      throw new Error("Audio storage is not ready.");
+    }
+    const fileId = new ObjectId();
+    await new Promise<void>((resolve, reject) => {
+      const upload = this.bucket!.openUploadStreamWithId(fileId, filename, {
+        metadata: { ...metadata, mimeType },
+      });
+      upload.on("error", reject);
+      upload.on("finish", () => resolve());
+      upload.end(bytes);
+    });
+    return { fileId, mimeType, bytes: bytes.length };
+  }
+
+  async getAudio(fileId: ObjectId): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    await this.db();
+    if (!this.bucket) {
+      return null;
+    }
+    const files = await this.bucket.find({ _id: fileId }).limit(1).toArray();
+    const file = files[0];
+    if (!file) {
+      return null;
+    }
+    const bytes = await streamToBuffer(this.bucket.openDownloadStream(fileId));
+    const meta = file.metadata as { mimeType?: unknown } | undefined;
+    const mimeType =
+      typeof meta?.mimeType === "string" ? meta.mimeType : "application/octet-stream";
+    return { bytes, mimeType };
+  }
+
+  async deleteAudio(fileId: ObjectId | null | undefined): Promise<void> {
+    if (!fileId) {
+      return;
+    }
+    await this.db();
+    if (!this.bucket) {
+      return;
+    }
+    try {
+      await this.bucket.delete(fileId);
+    } catch {
+      // Already deleted or never stored — deletion is idempotent.
+    }
+  }
+
+  /**
+   * Deletes every gift whose retention window has passed, together with its
+   * replies and all GridFS audio. Safe to run repeatedly.
+   */
+  async purgeExpired(now: Date = new Date()): Promise<PurgeResult> {
+    const gifts = await this.gifts();
+    const repliesCollection = await this.replies();
+    const expired = await gifts.find({ expiresAt: { $lte: now } }).toArray();
+    let replyCount = 0;
+    let audioFiles = 0;
+
+    for (const gift of expired) {
+      const replies = await repliesCollection.find({ giftId: gift._id }).toArray();
+      for (const item of replies) {
+        if (item.audio) {
+          await this.deleteAudio(item.audio.fileId);
+          audioFiles += 1;
+        }
+      }
+      if (replies.length > 0) {
+        await repliesCollection.deleteMany({ giftId: gift._id });
+        replyCount += replies.length;
+      }
+      if (gift.audio) {
+        await this.deleteAudio(gift.audio.fileId);
+        audioFiles += 1;
+      }
+      await gifts.deleteOne({ _id: gift._id });
+    }
+
+    return { gifts: expired.length, replies: replyCount, audioFiles };
+  }
+
+  async close(): Promise<void> {
+    const client = this.client;
+    this.client = null;
+    this.database = null;
+    this.bucket = null;
+    this.connecting = null;
+    if (client) {
+      await client.close();
+    }
+  }
+}

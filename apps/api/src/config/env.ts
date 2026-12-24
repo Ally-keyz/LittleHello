@@ -1,0 +1,121 @@
+import { z } from "zod";
+import { LIMITS } from "@littlehello/shared";
+import { DEV_APP_SECRET } from "../lib/security.js";
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    API_HOST: z.string().trim().min(1, "API_HOST cannot be empty.").default("127.0.0.1"),
+    API_PORT: z.coerce
+      .number({ error: "API_PORT must be a number." })
+      .int("API_PORT must be a whole number.")
+      .min(1, "API_PORT must be between 1 and 65535.")
+      .max(65535, "API_PORT must be between 1 and 65535.")
+      .default(3001),
+    WEB_ORIGIN: z
+      .url({ error: "WEB_ORIGIN must be a full URL, e.g. http://localhost:5173." })
+      .transform((value) => new URL(value).origin)
+      .default("http://localhost:5173"),
+    APP_PUBLIC_URL: z
+      .url({ error: "APP_PUBLIC_URL must be a full URL, e.g. https://littlehello.example." })
+      .transform((value) => value.replace(/\/+$/, ""))
+      .optional(),
+    RATE_LIMIT_MAX: z.coerce
+      .number({ error: "RATE_LIMIT_MAX must be a number." })
+      .int()
+      .min(1, "RATE_LIMIT_MAX must be at least 1.")
+      .default(240),
+    RATE_LIMIT_WINDOW: z.string().trim().min(1).default("1 minute"),
+
+    MONGODB_URI: z
+      .string()
+      .min(1, "MONGODB_URI is required.")
+      .refine(
+        (value) => /^mongodb(\+srv)?:\/\//.test(value),
+        "MONGODB_URI must start with mongodb:// or mongodb+srv://.",
+      )
+      .default("mongodb://127.0.0.1:27017/littlehello"),
+    MAX_AUDIO_BYTES: z.coerce
+      .number({ error: "MAX_AUDIO_BYTES must be a number." })
+      .int("MAX_AUDIO_BYTES must be a whole number.")
+      .min(1024, "MAX_AUDIO_BYTES must be at least 1024.")
+      .default(LIMITS.uploadBytesMax),
+
+    // Server-side secret used to pepper PIN hashes, encrypt PINs at rest and
+    // sign short-lived audio tokens. Required in production.
+    APP_SECRET: z
+      .string()
+      .min(32, "APP_SECRET must be at least 32 characters.")
+      .optional(),
+    AUDIO_TOKEN_TTL_SECONDS: z.coerce
+      .number({ error: "AUDIO_TOKEN_TTL_SECONDS must be a number." })
+      .int()
+      .min(60, "AUDIO_TOKEN_TTL_SECONDS must be at least 60.")
+      .max(86_400, "AUDIO_TOKEN_TTL_SECONDS cannot exceed 24 hours.")
+      .default(7200),
+    PIN_MAX_ATTEMPTS: z.coerce
+      .number({ error: "PIN_MAX_ATTEMPTS must be a number." })
+      .int()
+      .min(1, "PIN_MAX_ATTEMPTS must be at least 1.")
+      .max(20, "PIN_MAX_ATTEMPTS cannot exceed 20.")
+      .default(5),
+    PIN_LOCK_MINUTES: z.coerce
+      .number({ error: "PIN_LOCK_MINUTES must be a number." })
+      .int()
+      .min(1, "PIN_LOCK_MINUTES must be at least 1.")
+      .max(1440, "PIN_LOCK_MINUTES cannot exceed 24 hours.")
+      .default(15),
+
+    PURGE_INTERVAL_MINUTES: z.coerce
+      .number({ error: "PURGE_INTERVAL_MINUTES must be a number." })
+      .int()
+      .min(0, "PURGE_INTERVAL_MINUTES cannot be negative.")
+      .default(60),
+
+    EMAIL_PROVIDER: z.enum(["console", "resend", "disabled"]).default("console"),
+    RESEND_API_KEY: z.string().trim().min(1).optional(),
+    EMAIL_FROM: z.string().trim().min(1).default("LittleHello <hello@littlehello.test>"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && !data.APP_SECRET) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["APP_SECRET"],
+        message: "APP_SECRET is required in production.",
+      });
+    }
+    if (data.EMAIL_PROVIDER === "resend" && !data.RESEND_API_KEY) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["RESEND_API_KEY"],
+        message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend.",
+      });
+    }
+  });
+
+type ParsedEnv = z.infer<typeof envSchema>;
+
+export type AppEnv = Omit<ParsedEnv, "APP_SECRET" | "APP_PUBLIC_URL"> & {
+  APP_SECRET: string;
+  APP_PUBLIC_URL: string;
+};
+
+/**
+ * Validate environment variables and return a typed config object.
+ * Error messages list variable names only — never values.
+ */
+export function parseEnv(source: Record<string, string | undefined> = process.env): AppEnv {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `  - ${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("\n");
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+  const data = result.data;
+  return {
+    ...data,
+    APP_SECRET: data.APP_SECRET ?? DEV_APP_SECRET,
+    APP_PUBLIC_URL: data.APP_PUBLIC_URL ?? data.WEB_ORIGIN,
+  };
+}
