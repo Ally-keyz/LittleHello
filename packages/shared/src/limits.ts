@@ -12,6 +12,10 @@ export const LIMITS = {
   recordingSecondsMin: 0.5,
   /** Upload cap for a sender voice note. */
   uploadBytesMax: 10 * 1024 * 1024,
+  /** Upload cap for each optional gift photo. */
+  giftImageBytesMax: 8 * 1024 * 1024,
+  /** Maximum optional photos attached to one gift. */
+  giftImagesMax: 6,
   /** Recipient voice reply. */
   replySecondsMax: 30,
   replyTextMax: 280,

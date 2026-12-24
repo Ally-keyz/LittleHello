@@ -7,9 +7,11 @@ import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
+import { LIMITS } from "@littlehello/shared";
 import type { AppEnv } from "./config/env.js";
 import { MongoStore } from "./db/mongo.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
+import { createImageStore, type ImageStore } from "./lib/imageStore.js";
 import { FinalMixService } from "./lib/mixService.js";
 import { createMongoRateLimitStore } from "./lib/rateLimitStore.js";
 import { scheduleExpiredPurge } from "./jobs/purgeExpired.js";
@@ -23,6 +25,8 @@ export interface BuildAppOptions {
   logger?: FastifyServerOptions["logger"];
   /** Override the email provider (tests use a capturing provider). */
   emailProvider?: EmailProvider;
+  /** Override the image store (tests use a capturing/fake store). */
+  imageStore?: ImageStore;
 }
 
 function defaultLoggerOptions(env: AppEnv): FastifyServerOptions["logger"] {
@@ -49,7 +53,12 @@ function isLocalDevelopmentOrigin(origin: string): boolean {
  * Build the Fastify application without listening. Keeping this separate
  * from `server.ts` makes routes testable with `app.inject()`.
  */
-export async function buildApp({ env, logger, emailProvider }: BuildAppOptions): Promise<FastifyInstance> {
+export async function buildApp({
+  env,
+  logger,
+  emailProvider,
+  imageStore: imageStoreOverride,
+}: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: logger ?? defaultLoggerOptions(env),
     trustProxy: env.NODE_ENV === "production",
@@ -59,6 +68,7 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
 
   const store = new MongoStore(env.MONGODB_URI);
   const email = emailProvider ?? createEmailProvider(env, app.log);
+  const imageStore = imageStoreOverride ?? createImageStore(env, store, app.log);
   const isAllowedOrigin: OriginValidator = (origin) =>
     origin === undefined ||
     origin === env.WEB_ORIGIN ||
@@ -77,8 +87,8 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
   });
   await app.register(multipart, {
     limits: {
-      fileSize: env.MAX_AUDIO_BYTES,
-      files: 1,
+      fileSize: Math.max(env.MAX_AUDIO_BYTES, env.MAX_IMAGE_BYTES),
+      files: 1 + LIMITS.giftImagesMax,
       fields: 20,
     },
   });
@@ -104,7 +114,9 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
     store,
     realtime,
     finalMix,
+    imageStore,
     maxAudioBytes: env.MAX_AUDIO_BYTES,
+    maxImageBytes: env.MAX_IMAGE_BYTES,
     appSecret: env.APP_SECRET,
     email,
     publicUrl: env.APP_PUBLIC_URL,
@@ -113,7 +125,7 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
     pinLockMs: env.PIN_LOCK_MINUTES * 60_000,
   });
 
-  const stopPurge = scheduleExpiredPurge(store, env.PURGE_INTERVAL_MINUTES, app.log);
+  const stopPurge = scheduleExpiredPurge(store, env.PURGE_INTERVAL_MINUTES, app.log, imageStore);
 
   app.addHook("onClose", async () => {
     stopPurge();
@@ -126,7 +138,7 @@ export async function buildApp({ env, logger, emailProvider }: BuildAppOptions):
     if (statusCode === 413 || error.code === "FST_REQ_FILE_TOO_LARGE") {
       return reply.code(413).send({
         error: "file_too_large",
-        message: "That audio file is too large.",
+        message: "That file is too large.",
       });
     }
     if (statusCode >= 400 && statusCode < 500) {

@@ -3,6 +3,16 @@ import type { Occasion, Plan } from "@littlehello/shared";
 import type { ExternalMelody } from "../lib/melodyCatalog.js";
 import type { RecordedAudio } from "../lib/useRecorder.js";
 
+/** Locally selected gift photo (kept in memory until publish uploads it). */
+export interface GiftImage {
+  blob: Blob;
+  /** Object URL for the local preview before/while publishing. */
+  url: string;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
 export interface GiftDraft {
   occasion: Occasion;
   recipientName: string;
@@ -19,12 +29,15 @@ export interface GiftDraft {
   senderEmail: string;
   /** Non-serialisable audio asset. Kept in memory only. */
   audio: RecordedAudio | null;
+  /** Optional non-serialisable gift photos (up to LIMITS.giftImagesMax). Kept in memory only. */
+  images: GiftImage[];
 }
 
 export interface DraftContextValue {
   draft: GiftDraft;
-  updateDraft: (patch: Partial<Omit<GiftDraft, "audio">>) => void;
+  updateDraft: (patch: Partial<Omit<GiftDraft, "audio" | "images">>) => void;
   setAudio: (audio: RecordedAudio | null) => void;
+  setImages: (images: GiftImage[]) => void;
   resetDraft: () => void;
 }
 

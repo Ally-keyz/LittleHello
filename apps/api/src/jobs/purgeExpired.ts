@@ -1,12 +1,38 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { MongoStore, PurgeResult } from "../db/mongo.js";
+import type { ImageStore } from "../lib/imageStore.js";
 
-/** Deletes expired gifts, their replies and GridFS audio. */
+export interface PurgeOptions {
+  /** Cleans up external images (Cloudinary) for purged gifts. */
+  imageStore?: ImageStore;
+  logger?: Pick<FastifyBaseLogger, "warn">;
+  now?: Date;
+}
+
+/**
+ * Deletes expired gifts, their replies, GridFS audio and any stored gift
+ * image. Image cleanup failures are logged but never block the Mongo purge.
+ */
 export async function purgeExpiredGifts(
   store: MongoStore,
-  now: Date = new Date(),
+  options: PurgeOptions = {},
 ): Promise<PurgeResult> {
-  return store.purgeExpired(now);
+  const { imageStore, logger, now } = options;
+  return store.purgeExpired(now ?? new Date(), async (gift) => {
+    if (!imageStore) {
+      return;
+    }
+    for (const image of gift.images ?? []) {
+      try {
+        await imageStore.deleteImage(image.publicId);
+      } catch (error) {
+        logger?.warn(
+          { err: error, giftId: gift._id, publicId: image.publicId },
+          "Failed to delete expired gift image",
+        );
+      }
+    }
+  });
 }
 
 /**
@@ -16,13 +42,14 @@ export async function purgeExpiredGifts(
 export function scheduleExpiredPurge(
   store: MongoStore,
   intervalMinutes: number,
-  logger: Pick<FastifyBaseLogger, "info" | "error">,
+  logger: Pick<FastifyBaseLogger, "info" | "error" | "warn">,
+  imageStore?: ImageStore,
 ): () => void {
   if (intervalMinutes <= 0) {
     return () => undefined;
   }
   const run = (): void => {
-    purgeExpiredGifts(store)
+    purgeExpiredGifts(store, { imageStore, logger })
       .then((result) => {
         if (result.gifts > 0 || result.replies > 0 || result.audioFiles > 0) {
           logger.info(result, "Purged expired gifts");

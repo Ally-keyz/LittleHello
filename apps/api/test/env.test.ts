@@ -28,6 +28,10 @@ describe("parseEnv", () => {
     expect(env.FFMPEG_PATH).toBe("ffmpeg");
     expect(env.FFPROBE_PATH).toBe("ffprobe");
     expect(env.FINAL_MIX_ENABLED).toBe(true);
+    expect(env.IMAGE_PROVIDER).toBe("auto");
+    expect(env.MAX_IMAGE_BYTES).toBe(8 * 1024 * 1024);
+    expect(env.CLOUDINARY_FOLDER).toBe("littlehello/gifts");
+    expect(env.CLOUDINARY_CLOUD_NAME).toBeUndefined();
   });
 
   it("uses the local MongoDB default when MONGODB_URI is omitted", () => {
@@ -85,6 +89,26 @@ describe("parseEnv", () => {
     ).toBe("re_test");
   });
 
+  it("requires all Cloudinary credentials when the cloudinary image provider is selected", () => {
+    expect(() =>
+      parseEnv({ ...validEnv, IMAGE_PROVIDER: "cloudinary" }),
+    ).toThrowError("CLOUDINARY_CLOUD_NAME");
+    expect(() =>
+      parseEnv({ ...validEnv, IMAGE_PROVIDER: "cloudinary", CLOUDINARY_CLOUD_NAME: "demo" }),
+    ).toThrowError("CLOUDINARY_API_KEY");
+    const env = parseEnv({
+      ...validEnv,
+      IMAGE_PROVIDER: "cloudinary",
+      CLOUDINARY_CLOUD_NAME: "demo",
+      CLOUDINARY_API_KEY: "key",
+      CLOUDINARY_API_SECRET: "secret",
+      MAX_IMAGE_BYTES: "4096",
+    });
+    expect(env.IMAGE_PROVIDER).toBe("cloudinary");
+    expect(env.CLOUDINARY_API_SECRET).toBe("secret");
+    expect(env.MAX_IMAGE_BYTES).toBe(4096);
+  });
+
   it.each([
     ["MONGODB_URI", "https://example.com/db", "MONGODB_URI"],
     ["MONGODB_URI", "postgresql://localhost/db", "MONGODB_URI"],
@@ -97,6 +121,8 @@ describe("parseEnv", () => {
     ["PIN_LOCK_MINUTES", "0", "PIN_LOCK_MINUTES"],
     ["PURGE_INTERVAL_MINUTES", "-1", "PURGE_INTERVAL_MINUTES"],
     ["APP_PUBLIC_URL", "not-a-url", "APP_PUBLIC_URL"],
+    ["MAX_IMAGE_BYTES", "10", "MAX_IMAGE_BYTES"],
+    ["IMAGE_PROVIDER", "s3", "IMAGE_PROVIDER"],
   ])("rejects invalid %s and names the variable", (key, value, expectedName) => {
     expect(() => parseEnv({ ...validEnv, [key]: value })).toThrowError(expectedName);
   });

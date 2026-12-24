@@ -8,6 +8,7 @@ import {
 } from "@littlehello/shared";
 import { Button } from "../components/Button/Button.js";
 import { FlowHeader } from "../components/FlowHeader/FlowHeader.js";
+import { ImageAttach } from "../components/ImageAttach/ImageAttach.js";
 import { ScreenLayout } from "../components/ScreenLayout/ScreenLayout.js";
 import { useDocumentMeta } from "../hooks/useDocumentMeta.js";
 import { useDraft } from "../state/useDraft.js";
@@ -240,6 +241,8 @@ export function DedicationPage() {
               </div>
             </div>
           </div>
+
+          <ImageAttach />
         </form>
       </div>
     </ScreenLayout>

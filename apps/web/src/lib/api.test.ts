@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createApiClient, type PublishGiftInput } from "./api.js";
+import { createApiClient, giftImageUrl, type PublishGiftInput } from "./api.js";
 import { resetMockStoreForTests } from "./mock/store.js";
 
 const BASE = "http://api.test";
@@ -35,6 +35,7 @@ const giftJson = {
   voiceDurationMs: 5000,
   hasStoredVoice: true,
   emailSent: true,
+  images: ["https://res.cloudinary.com/test-cloud/image/upload/v1/littlehello/gifts/photo.png"],
 };
 
 function publishInput(overrides: Partial<PublishGiftInput> = {}): PublishGiftInput {
@@ -59,9 +60,34 @@ function publishInput(overrides: Partial<PublishGiftInput> = {}): PublishGiftInp
       source: "uploaded",
       fileName: "voice.wav",
     },
+    images: [
+      {
+        blob: new Blob(["89504e470d0a1a0a"], { type: "image/png" }),
+        mimeType: "image/png",
+        fileName: "photo.png",
+        url: "blob:photo",
+      },
+    ],
     ...overrides,
   };
 }
+
+describe("giftImageUrl", () => {
+  it("resolves API image paths, optimises Cloudinary URLs and leaves other URLs alone", () => {
+    expect(giftImageUrl("/api/v1/images/abc")).toMatch(/^https?:\/\/.+\/api\/v1\/images\/abc$/);
+    expect(
+      giftImageUrl(
+        "https://res.cloudinary.com/demo/image/upload/v1700000000/littlehello/gifts/photo.png",
+        720,
+      ),
+    ).toBe(
+      "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto:eco,w_720,c_limit/v1700000000/littlehello/gifts/photo.png",
+    );
+    expect(giftImageUrl("blob:local-photo")).toBe("blob:local-photo");
+    expect(giftImageUrl("https://example.com/photo.png")).toBe("https://example.com/photo.png");
+    expect(giftImageUrl(null)).toBe("");
+  });
+});
 
 describe("API client", () => {
   it("publishes a gift as multipart metadata + audio and maps the response", async () => {
@@ -75,6 +101,7 @@ describe("API client", () => {
     expect(gift.managementToken).toBe("manage-token-value");
     expect(gift.emailSent).toBe(true);
     expect(gift.melodyExternal).toBeNull();
+    expect(gift.images).toEqual(giftJson.images);
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -90,6 +117,10 @@ describe("API client", () => {
     expect(audio).toBeInstanceOf(File);
     expect((audio as File).name).toBe("voice.wav");
     expect((audio as File).type).toBe("audio/wav");
+    const image = form.get("image");
+    expect(image).toBeInstanceOf(File);
+    expect((image as File).name).toBe("photo.png");
+    expect((image as File).type).toBe("image/png");
   });
 
   it("surfaces API error messages when publishing fails", async () => {

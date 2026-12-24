@@ -8,6 +8,7 @@ import { Button } from "../Button/Button.js";
 import { PauseIcon, PlayIcon, ReplayIcon } from "../Icons.js";
 import { Waveform } from "../Waveform/Waveform.js";
 
+
 export interface GiftCardProps {
   dedication: string;
   playing: boolean;

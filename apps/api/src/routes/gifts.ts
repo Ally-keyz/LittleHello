@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { ObjectId } from "mongodb";
 import {
   LIMITS,
   OCCASIONS,
@@ -21,6 +22,8 @@ import type {
 import { sniffAudioMime } from "../lib/audioSniff.js";
 import type { EmailProvider } from "../lib/email.js";
 import { buildGiftCreatedEmail, buildManagementReminderEmail } from "../lib/emailTemplates.js";
+import { sniffImageMime } from "../lib/imageSniff.js";
+import type { ImageStore } from "../lib/imageStore.js";
 import type { FinalMixService } from "../lib/mixService.js";
 import {
   createAudioToken,
@@ -40,7 +43,9 @@ interface RegisterGiftRoutesOptions {
   store: MongoStore;
   realtime: GiftRealtime;
   finalMix: FinalMixService | null;
+  imageStore: ImageStore;
   maxAudioBytes: number;
+  maxImageBytes: number;
   appSecret: string;
   email: EmailProvider;
   publicUrl: string;
@@ -86,7 +91,7 @@ const deleteReplySchema = z.object({
 
 const replyKindSchema = z.enum(["VOICE", "TEXT", "REACTION"]);
 
-interface UploadedAudio {
+interface UploadedFile {
   bytes: Buffer;
   mimeType: string;
   filename: string;
@@ -94,7 +99,8 @@ interface UploadedAudio {
 
 interface MultipartPayload {
   fields: Record<string, string>;
-  audio: UploadedAudio | null;
+  audio: UploadedFile | null;
+  images: UploadedFile[];
 }
 
 interface AudioAuthQuery {
@@ -122,44 +128,66 @@ function addDays(date: Date, days: number): Date {
   return next;
 }
 
+interface MultipartLimits {
+  maxAudioBytes: number;
+  maxImageBytes: number;
+}
+
 async function readMultipart(
   request: FastifyRequest,
-  maxAudioBytes: number,
+  limits: MultipartLimits,
 ): Promise<MultipartPayload> {
   const fields: Record<string, string> = {};
-  let audio: UploadedAudio | null = null;
+  let audio: UploadedFile | null = null;
+  const images: UploadedFile[] = [];
   for await (const part of request.parts()) {
     if (part.type === "file") {
-      if (part.fieldname !== "audio") {
+      if (part.fieldname !== "audio" && part.fieldname !== "image") {
         part.file.resume();
         continue;
       }
+      const isAudio = part.fieldname === "audio";
+      const maxBytes = isAudio ? limits.maxAudioBytes : limits.maxImageBytes;
       const chunks: Buffer[] = [];
       let total = 0;
+      let tooLarge = false;
       for await (const chunk of part.file) {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
         total += buffer.length;
-        if (total > maxAudioBytes) {
-          throw httpError(413, "Audio file is too large.", "file_too_large");
+        if (total > maxBytes) {
+          tooLarge = true;
+          part.file.resume();
+          break;
         }
         chunks.push(buffer);
       }
-      if (part.file.truncated) {
-        throw httpError(413, "Audio file is too large.", "file_too_large");
+      if (tooLarge || part.file.truncated) {
+        throw httpError(
+          413,
+          isAudio ? "Audio file is too large." : "Image file is too large.",
+          "file_too_large",
+        );
       }
       const bytes = Buffer.concat(chunks);
       if (bytes.length > 0) {
-        audio = {
+        const uploaded: UploadedFile = {
           bytes,
           mimeType: part.mimetype || "application/octet-stream",
-          filename: part.filename || "audio",
+          filename: part.filename || (isAudio ? "audio" : "image"),
         };
+        if (isAudio) {
+          audio = uploaded;
+        } else if (images.length < LIMITS.giftImagesMax + 1) {
+          // One extra is kept so the publish route can return a clear
+          // "too many photos" message instead of silently dropping one.
+          images.push(uploaded);
+        }
       }
     } else {
       fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value);
     }
   }
-  return { fields, audio };
+  return { fields, audio, images };
 }
 
 function serializePublicGift(doc: GiftDoc) {
@@ -184,6 +212,7 @@ function serializePublicGift(doc: GiftDoc) {
     voiceDurationMs: doc.voiceDurationMs,
     hasStoredVoice: doc.hasStoredVoice,
     hasFinalMix: Boolean(doc.mix),
+    images: (doc.images ?? []).map((image) => image.url),
   };
 }
 
@@ -288,10 +317,23 @@ function giftAudioAuthorized(
 }
 
 export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRoutesOptions): void {
-  const { store, realtime, finalMix, maxAudioBytes, appSecret, email, publicUrl } = options;
+  const {
+    store,
+    realtime,
+    finalMix,
+    imageStore,
+    maxAudioBytes,
+    maxImageBytes,
+    appSecret,
+    email,
+    publicUrl,
+  } = options;
 
   app.post("/api/v1/gifts", async (request, reply) => {
-    const { fields, audio } = await readMultipart(request, maxAudioBytes);
+    const { fields, audio, images } = await readMultipart(request, {
+      maxAudioBytes,
+      maxImageBytes,
+    });
     if (!fields.metadata) {
       return reply.code(400).send({ error: "invalid_metadata", message: "Missing gift details." });
     }
@@ -325,78 +367,132 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       }
     }
 
+    if (images.length > LIMITS.giftImagesMax) {
+      return reply.code(400).send({
+        error: "too_many_images",
+        message: `You can attach up to ${LIMITS.giftImagesMax} photos.`,
+      });
+    }
+    const sniffedImageMimes: string[] = [];
+    for (const image of images) {
+      if (!image.mimeType.startsWith("image/")) {
+        return reply.code(415).send({ error: "invalid_image", message: "Images only." });
+      }
+      const sniffed = sniffImageMime(image.bytes);
+      if (!sniffed) {
+        return reply.code(415).send({
+          error: "invalid_image",
+          message: "That file doesn’t look like a JPEG, PNG, WebP, GIF or AVIF image.",
+        });
+      }
+      sniffedImageMimes.push(sniffed);
+    }
+
     const data = parsed.data;
     const now = new Date();
     const id = createId();
     const pin = createGiftPin();
     const pinSalt = createOpaqueToken(16);
     const managementToken = createOpaqueToken(32);
-    let storedAudio: StoredAudio | null = null;
-    let storedMix: StoredAudio | null = null;
-    if (audio && sniffedMime) {
-      storedAudio = await store.putAudio(`gift-${id}`, audio.bytes, sniffedMime, {
-        giftId: id,
-        kind: "voice",
-      });
-      if (finalMix) {
-        try {
-          const mixBytes = await finalMix.createFinalMix({
-            voiceBytes: audio.bytes,
-            voiceMimeType: sniffedMime,
-            voiceDurationMs: data.voiceDurationMs ?? null,
-            musicVolume: data.musicVolume,
-            voiceVolume: data.voiceVolume,
-            melodySlug: data.melodySlug,
-            melodyExternal: data.melodyExternal ?? null,
+
+    const uploadedImages: { url: string; publicId: string }[] = [];
+    for (let index = 0; index < images.length; index += 1) {
+      const image = images[index]!;
+      const mime = sniffedImageMimes[index]!;
+      try {
+        uploadedImages.push(
+          await imageStore.uploadImage({ bytes: image.bytes, mimeType: mime, giftId: id }),
+        );
+      } catch (error) {
+        request.log.error({ err: error, giftId: id, imageIndex: index }, "Gift image upload failed");
+        for (const uploaded of uploadedImages) {
+          await imageStore.deleteImage(uploaded.publicId).catch((cleanupError: unknown) => {
+            request.log.warn(
+              { err: cleanupError, giftId: id },
+              "Failed to clean up already-uploaded gift image",
+            );
           });
-          storedMix = await store.putAudio(`mix-${id}`, mixBytes, "audio/mpeg", {
-            giftId: id,
-            kind: "mix",
-          });
-        } catch (error) {
-          request.log.warn(
-            { err: error, giftId: id },
-            "Final mix failed; gift will use the live browser mixer",
-          );
         }
+        return reply.code(502).send({
+          error: "image_upload_failed",
+          message: "We couldn’t upload that image right now. Please try again.",
+        });
       }
     }
 
-    const doc: GiftDoc = {
-      _id: id,
-      occasion: data.occasion,
-      plan: data.plan,
-      recipientName: data.recipientName,
-      senderName: data.senderName,
-      dedication: data.dedication,
-      senderEmail: data.senderEmail,
-      melodySlug: data.melodySlug,
-      melodyExternal: data.melodyExternal ?? null,
-      musicVolume: data.musicVolume,
-      voiceVolume: data.voiceVolume,
-      pinHash: hashPin(pin, pinSalt, appSecret),
-      pinSalt,
-      pinEncrypted: encryptPin(pin, appSecret),
-      pinFailedAttempts: 0,
-      pinLockedUntil: null,
-      managementTokenHash: hashToken(managementToken),
-      createdAt: now,
-      publishedAt: now,
-      expiresAt: addDays(now, storageDaysForPlan(data.plan)),
-      firstOpenedAt: null,
-      lastOpenedAt: null,
-      openCount: 0,
-      upgradedAt: null,
-      voiceDurationMs: data.voiceDurationMs ?? null,
-      hasStoredVoice: Boolean(storedAudio),
-      audio: storedAudio,
-      mix: storedMix,
-    };
+    let storedAudio: StoredAudio | null = null;
+    let storedMix: StoredAudio | null = null;
+    let doc: GiftDoc;
     try {
+      if (audio && sniffedMime) {
+        storedAudio = await store.putAudio(`gift-${id}`, audio.bytes, sniffedMime, {
+          giftId: id,
+          kind: "voice",
+        });
+        if (finalMix) {
+          try {
+            const mixBytes = await finalMix.createFinalMix({
+              voiceBytes: audio.bytes,
+              voiceMimeType: sniffedMime,
+              voiceDurationMs: data.voiceDurationMs ?? null,
+              musicVolume: data.musicVolume,
+              voiceVolume: data.voiceVolume,
+              melodySlug: data.melodySlug,
+              melodyExternal: data.melodyExternal ?? null,
+            });
+            storedMix = await store.putAudio(`mix-${id}`, mixBytes, "audio/mpeg", {
+              giftId: id,
+              kind: "mix",
+            });
+          } catch (error) {
+            request.log.warn(
+              { err: error, giftId: id },
+              "Final mix failed; gift will use the live browser mixer",
+            );
+          }
+        }
+      }
+
+      doc = {
+        _id: id,
+        occasion: data.occasion,
+        plan: data.plan,
+        recipientName: data.recipientName,
+        senderName: data.senderName,
+        dedication: data.dedication,
+        senderEmail: data.senderEmail,
+        melodySlug: data.melodySlug,
+        melodyExternal: data.melodyExternal ?? null,
+        musicVolume: data.musicVolume,
+        voiceVolume: data.voiceVolume,
+        pinHash: hashPin(pin, pinSalt, appSecret),
+        pinSalt,
+        pinEncrypted: encryptPin(pin, appSecret),
+        pinFailedAttempts: 0,
+        pinLockedUntil: null,
+        managementTokenHash: hashToken(managementToken),
+        createdAt: now,
+        publishedAt: now,
+        expiresAt: addDays(now, storageDaysForPlan(data.plan)),
+        firstOpenedAt: null,
+        lastOpenedAt: null,
+        openCount: 0,
+        upgradedAt: null,
+        voiceDurationMs: data.voiceDurationMs ?? null,
+        hasStoredVoice: Boolean(storedAudio),
+        audio: storedAudio,
+        mix: storedMix,
+        images: uploadedImages,
+      };
       await (await store.gifts()).insertOne(doc);
     } catch (error) {
       await store.deleteAudio(storedAudio?.fileId);
       await store.deleteAudio(storedMix?.fileId);
+      for (const uploaded of uploadedImages) {
+        await imageStore.deleteImage(uploaded.publicId).catch((cleanupError: unknown) => {
+          request.log.warn({ err: cleanupError, giftId: id }, "Failed to clean up gift image");
+        });
+      }
       throw error;
     }
 
@@ -493,6 +589,25 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       .send(audio.bytes);
   });
 
+  // Locally stored gift images (GridFS fallback when Cloudinary is not used).
+  // The id is an unguessable random ObjectId and the image is public to anyone
+  // holding the gift link.
+  app.get("/api/v1/images/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!ObjectId.isValid(id)) {
+      return reply.code(404).send({ error: "not_found", message: "Image not found." });
+    }
+    const image = await store.getImage(new ObjectId(id));
+    if (!image) {
+      return reply.code(404).send({ error: "not_found", message: "Image not found." });
+    }
+    return reply
+      .header("Content-Type", image.mimeType)
+      .header("Content-Length", String(image.bytes.length))
+      .header("Cache-Control", "public, max-age=31536000, immutable")
+      .send(image.bytes);
+  });
+
   app.post("/api/v1/gifts/:id/open", async (request, reply) => {
     const { id } = request.params as { id: string };
     const parsed = openGiftSchema.safeParse(request.body);
@@ -541,7 +656,10 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
 
   app.post("/api/v1/gifts/:id/replies", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const { fields, audio } = await readMultipart(request, maxAudioBytes);
+    const { fields, audio } = await readMultipart(request, {
+      maxAudioBytes,
+      maxImageBytes,
+    });
     const gifts = await store.gifts();
     const now = new Date();
     const gift = await gifts.findOne({ _id: id, expiresAt: { $gt: now } });
@@ -730,6 +848,16 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     await (await store.replies()).deleteMany({ giftId: gift._id });
     await store.deleteAudio(gift.audio?.fileId);
     await store.deleteAudio(gift.mix?.fileId);
+    for (const image of gift.images ?? []) {
+      try {
+        await imageStore.deleteImage(image.publicId);
+      } catch (error) {
+        request.log.warn(
+          { err: error, giftId: gift._id, publicId: image.publicId },
+          "Failed to delete gift image from image store",
+        );
+      }
+    }
     await gifts.deleteOne({ _id: gift._id });
     realtime.emitGiftDeleted(gift._id);
     return reply.send({ ok: true });

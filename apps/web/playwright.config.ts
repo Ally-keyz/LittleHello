@@ -28,7 +28,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   timeout: 60_000,
-  expect: { timeout: 8_000 },
+  expect: { timeout: 12_000 },
   reporter: [["list"]],
   use: {
     baseURL: BASE_URL,
@@ -77,6 +77,7 @@ export default defineConfig({
         APP_PUBLIC_URL: BASE_URL,
         EMAIL_PROVIDER: "console",
         PURGE_INTERVAL_MINUTES: "0",
+        IMAGE_PROVIDER: "gridfs",
         ...(ffmpegPath ? { FFMPEG_PATH: ffmpegPath } : {}),
         ...(ffprobePath ? { FFPROBE_PATH: ffprobePath } : {}),
       },

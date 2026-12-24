@@ -21,6 +21,7 @@ export function createEmptyDraft(): GiftDraft {
     plan: "FREE",
     senderEmail: "",
     audio: null,
+    images: [],
   };
 }
 
@@ -79,6 +80,7 @@ export function loadPersistedDraft(): GiftDraft {
       plan: data.plan === "FULL_MOMENT" ? "FULL_MOMENT" : "FREE",
       senderEmail: safeString(data.senderEmail, LIMITS.emailMax),
       audio: null,
+      images: [],
     };
   } catch {
     return empty;
@@ -90,7 +92,7 @@ export function persistDraft(draft: GiftDraft): void {
     return;
   }
   try {
-    const { audio: _audio, ...metadata } = draft;
+    const { audio: _audio, images: _images, ...metadata } = draft;
     window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(metadata));
   } catch {
     // Best-effort only; the in-memory draft still works.

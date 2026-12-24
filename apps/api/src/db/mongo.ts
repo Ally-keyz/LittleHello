@@ -50,6 +50,8 @@ export interface GiftDoc {
   audio: StoredAudio | null;
   /** Server-rendered final mix (MP3) stored in GridFS, when available. */
   mix: StoredAudio | null;
+  /** Optional gift photos shown as faded memory snapshots around the voice. */
+  images: { url: string; publicId: string }[];
 }
 
 export interface ReplyDoc {
@@ -96,6 +98,7 @@ export class MongoStore {
   private client: MongoClient | null = null;
   private database: Db | null = null;
   private bucket: GridFSBucket | null = null;
+  private imageBucket: GridFSBucket | null = null;
   private connecting: Promise<Db> | null = null;
 
   constructor(uri: string, dbName?: string) {
@@ -121,6 +124,7 @@ export class MongoStore {
         this.client = client;
         this.database = database;
         this.bucket = new GridFSBucket(database, { bucketName: "audio" });
+        this.imageBucket = new GridFSBucket(database, { bucketName: "images" });
         return database;
       })();
     }
@@ -203,11 +207,64 @@ export class MongoStore {
     }
   }
 
+  async putImage(bytes: Buffer, mimeType: string): Promise<{ id: string; mimeType: string; bytes: number }> {
+    await this.db();
+    if (!this.imageBucket) {
+      throw new Error("Image storage is not ready.");
+    }
+    const fileId = new ObjectId();
+    await new Promise<void>((resolve, reject) => {
+      const upload = this.imageBucket!.openUploadStreamWithId(fileId, `gift-image-${fileId.toHexString()}`, {
+        metadata: { mimeType },
+      });
+      upload.on("error", reject);
+      upload.on("finish", () => resolve());
+      upload.end(bytes);
+    });
+    return { id: fileId.toHexString(), mimeType, bytes: bytes.length };
+  }
+
+  async getImage(fileId: ObjectId): Promise<{ bytes: Buffer; mimeType: string } | null> {
+    await this.db();
+    if (!this.imageBucket) {
+      return null;
+    }
+    const files = await this.imageBucket.find({ _id: fileId }).limit(1).toArray();
+    const file = files[0];
+    if (!file) {
+      return null;
+    }
+    const bytes = await streamToBuffer(this.imageBucket.openDownloadStream(fileId));
+    const meta = file.metadata as { mimeType?: unknown } | undefined;
+    const mimeType =
+      typeof meta?.mimeType === "string" ? meta.mimeType : "application/octet-stream";
+    return { bytes, mimeType };
+  }
+
+  async deleteImage(fileId: ObjectId | null | undefined): Promise<void> {
+    if (!fileId) {
+      return;
+    }
+    await this.db();
+    if (!this.imageBucket) {
+      return;
+    }
+    try {
+      await this.imageBucket.delete(fileId);
+    } catch {
+      // Already deleted or never stored — deletion is idempotent.
+    }
+  }
+
   /**
    * Deletes every gift whose retention window has passed, together with its
-   * replies and all GridFS audio. Safe to run repeatedly.
+   * replies, GridFS audio and final mix. `onPurgedGift` lets callers clean up
+   * external assets (e.g. the Cloudinary photo). Safe to run repeatedly.
    */
-  async purgeExpired(now: Date = new Date()): Promise<PurgeResult> {
+  async purgeExpired(
+    now: Date = new Date(),
+    onPurgedGift?: (gift: GiftDoc) => Promise<void>,
+  ): Promise<PurgeResult> {
     const gifts = await this.gifts();
     const repliesCollection = await this.replies();
     const expired = await gifts.find({ expiresAt: { $lte: now } }).toArray();
@@ -234,6 +291,13 @@ export class MongoStore {
         await this.deleteAudio(gift.mix.fileId);
         audioFiles += 1;
       }
+      if (onPurgedGift) {
+        try {
+          await onPurgedGift(gift);
+        } catch {
+          // External cleanup must never block removal of the Mongo data.
+        }
+      }
       await gifts.deleteOne({ _id: gift._id });
     }
 
@@ -245,6 +309,7 @@ export class MongoStore {
     this.client = null;
     this.database = null;
     this.bucket = null;
+    this.imageBucket = null;
     this.connecting = null;
     if (client) {
       await client.close();

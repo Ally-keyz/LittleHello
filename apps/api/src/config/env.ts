@@ -50,6 +50,20 @@ const envSchema = z
       .default("true")
       .transform((value) => value === "true"),
 
+    // Optional gift photo storage. `auto` uses Cloudinary when all three
+    // Cloudinary credentials are present, otherwise falls back to MongoDB
+    // GridFS; `gridfs` is used for local/test runs; `disabled` turns photos off.
+    IMAGE_PROVIDER: z.enum(["auto", "cloudinary", "gridfs", "disabled"]).default("auto"),
+    MAX_IMAGE_BYTES: z.coerce
+      .number({ error: "MAX_IMAGE_BYTES must be a number." })
+      .int("MAX_IMAGE_BYTES must be a whole number.")
+      .min(1024, "MAX_IMAGE_BYTES must be at least 1024.")
+      .default(LIMITS.giftImageBytesMax),
+    CLOUDINARY_CLOUD_NAME: z.string().trim().min(1).optional(),
+    CLOUDINARY_API_KEY: z.string().trim().min(1).optional(),
+    CLOUDINARY_API_SECRET: z.string().trim().min(1).optional(),
+    CLOUDINARY_FOLDER: z.string().trim().min(1).default("littlehello/gifts"),
+
     // Server-side secret used to pepper PIN hashes, encrypt PINs at rest and
     // sign short-lived audio tokens. Required in production.
     APP_SECRET: z
@@ -99,6 +113,29 @@ const envSchema = z
         path: ["RESEND_API_KEY"],
         message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend.",
       });
+    }
+    if (data.IMAGE_PROVIDER === "cloudinary") {
+      if (!data.CLOUDINARY_CLOUD_NAME) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["CLOUDINARY_CLOUD_NAME"],
+          message: "CLOUDINARY_CLOUD_NAME is required when IMAGE_PROVIDER=cloudinary.",
+        });
+      }
+      if (!data.CLOUDINARY_API_KEY) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["CLOUDINARY_API_KEY"],
+          message: "CLOUDINARY_API_KEY is required when IMAGE_PROVIDER=cloudinary.",
+        });
+      }
+      if (!data.CLOUDINARY_API_SECRET) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["CLOUDINARY_API_SECRET"],
+          message: "CLOUDINARY_API_SECRET is required when IMAGE_PROVIDER=cloudinary.",
+        });
+      }
     }
   });
 

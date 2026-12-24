@@ -65,6 +65,9 @@ export function mapGift(raw: Record<string, unknown>): Gift {
     voiceDurationMs: typeof raw.voiceDurationMs === "number" ? raw.voiceDurationMs : null,
     hasStoredVoice: Boolean(raw.hasStoredVoice),
     hasFinalMix: Boolean(raw.hasFinalMix),
+    images: Array.isArray(raw.images)
+      ? raw.images.filter((url): url is string => typeof url === "string")
+      : [],
     ...(typeof raw.emailSent === "boolean" ? { emailSent: raw.emailSent } : {}),
   };
 }
@@ -82,6 +85,14 @@ export function mapReply(raw: Record<string, unknown>): Reply {
   };
 }
 
+export interface GiftImageUpload {
+  blob: Blob;
+  mimeType: string;
+  fileName?: string;
+  /** Present for local previews (object URL), used by the mock fallback. */
+  url?: string;
+}
+
 export interface PublishGiftInput {
   occasion: Occasion;
   plan: Plan;
@@ -95,6 +106,31 @@ export interface PublishGiftInput {
   voiceVolume: number;
   voiceDurationMs: number | null;
   audio: RecordedAudio | null;
+  images?: GiftImageUpload[];
+}
+
+/**
+ * Resolves a gift photo URL for display:
+ * - API-local `/api/v1/images/...` paths point at the API origin
+ * - Cloudinary delivery URLs get an auto-format/auto-quality width-capped
+ *   derivative (same approach as the wizzo app), cached at the CDN edge
+ * - blob/data URLs and anything else are returned unchanged.
+ */
+export function giftImageUrl(url: string | null | undefined, width = 720): string {
+  if (!url) {
+    return "";
+  }
+  if (url.startsWith("/")) {
+    const base = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:3001").replace(/\/+$/, "");
+    return `${base}${url}`;
+  }
+  if (url.startsWith("https://res.cloudinary.com/")) {
+    return url.replace(
+      /\/(image)\/upload\/(v\d+\/)/,
+      `/$1/upload/f_auto,q_auto:eco,w_${width},c_limit/$2`,
+    );
+  }
+  return url;
 }
 
 export type PinVerificationResult =
@@ -129,8 +165,8 @@ export interface ApiClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-function uploadBlob(blob: Blob, fallbackType: string): Blob {
-  return blob.type.length > 0 ? blob : new Blob([blob], { type: fallbackType || "audio/webm" });
+function uploadBlob(blob: Blob, fallbackType: string, defaultFallback = "audio/webm"): Blob {
+  return blob.type.length > 0 ? blob : new Blob([blob], { type: fallbackType || defaultFallback });
 }
 
 function audioQuery(options: AudioAccessOptions): string {
@@ -175,6 +211,7 @@ export function createApiClient(options: ApiClientOptions) {
         voiceVolume: input.voiceVolume,
         voiceDurationMs: input.voiceDurationMs,
         hasStoredVoice: Boolean(input.audio),
+        images: (input.images ?? []).map((image) => image.url).filter((url): url is string => Boolean(url)),
       });
       if (input.audio) {
         await putMockAudio(audioKeys.gift(gift.id), input.audio.blob);
@@ -202,6 +239,13 @@ export function createApiClient(options: ApiClientOptions) {
         "audio",
         uploadBlob(input.audio.blob, input.audio.mimeType),
         input.audio.fileName ?? "voice-note",
+      );
+    }
+    for (const image of input.images ?? []) {
+      form.append(
+        "image",
+        uploadBlob(image.blob, image.mimeType, "image/jpeg"),
+        image.fileName ?? "photo",
       );
     }
     const response = await fetchImpl(`${baseUrl}/api/v1/gifts`, {

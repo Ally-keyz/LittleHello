@@ -19,6 +19,7 @@ export function PreviewPage() {
   const { draft } = useDraft();
   const names = displayNames(draft);
   const hasAudio = draft.audio !== null;
+  const imageUrls = draft.images.map((image) => image.url);
 
   const previewGift = useMemo<Gift>(() => {
     const now = new Date();
@@ -45,6 +46,7 @@ export function PreviewPage() {
       upgradedAt: null,
       voiceDurationMs: draft.audio?.durationMs ?? PLACEHOLDER_VOICE_MS,
       hasStoredVoice: hasAudio,
+      images: imageUrls,
     };
   }, [
     draft.occasion,
@@ -55,6 +57,7 @@ export function PreviewPage() {
     draft.musicVolume,
     draft.voiceVolume,
     draft.audio?.durationMs,
+    imageUrls,
     hasAudio,
     names.recipientName,
     names.senderName,

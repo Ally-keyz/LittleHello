@@ -10,6 +10,7 @@ import { ArrowRightIcon, MicIcon } from "../Icons.js";
 import { LottieConfetti } from "../LottieConfetti/LottieConfetti.js";
 import { ReplyPanel, type ReplyMode } from "../ReplyPanel/ReplyPanel.js";
 import { Wordmark } from "../Wordmark/Wordmark.js";
+import { MemoryBackdrop } from "./MemoryBackdrop.js";
 
 export interface ListenContentProps {
   gift: Gift;
@@ -75,17 +76,32 @@ export function ListenContent({
     setPanelMode(nextMode);
   };
 
+  const memoryImages = gift.images ?? [];
+  const hasMemories = memoryImages.length > 0;
+  // Attached photos fade in one by one starting 3 seconds before the message
+  // ends, and stay in place as a full-screen flashback background.
+  const memoryVisible =
+    hasMemories &&
+    (mix.ended ||
+      (mix.durationMs > 0 && mix.currentTimeMs >= Math.max(0, mix.durationMs - 3000)));
+
   return (
     <>
       {endingVisible && !reduceMotion ? <LottieConfetti contained={embedded} /> : null}
-      <div
-        className={cx(
-          "mx-auto flex w-full flex-1 flex-col",
-          embedded
-            ? "max-w-none gap-2 px-3.5 py-3 md:gap-3 md:px-5 md:py-5"
-            : "max-w-[480px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16",
-        )}
-      >
+      <div className="relative isolate flex w-full flex-1 flex-col">
+        {hasMemories ? (
+          <MemoryBackdrop images={memoryImages} visible={memoryVisible} reduceMotion={reduceMotion} />
+        ) : null}
+        <div
+          className={cx(
+            "relative z-10 mx-auto flex w-full flex-1 flex-col",
+            embedded
+              ? "max-w-none gap-2 px-3.5 py-3 md:gap-3 md:px-5 md:py-5"
+              : hasMemories
+                ? "max-w-[320px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16"
+                : "max-w-[480px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16",
+          )}
+        >
         <div className="flex min-h-7 items-center">
           {branded ? (
             <Wordmark link={false} />
@@ -210,6 +226,7 @@ export function ListenContent({
             </Link>
           </div>
         ) : null}
+        </div>
       </div>
     </>
   );

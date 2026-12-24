@@ -33,6 +33,7 @@ export function createDemoGift(now = new Date()): MockGift {
     upgradedAt: null,
     voiceDurationMs: DEMO_VOICE_DURATION_MS,
     hasStoredVoice: false,
+    images: [],
   };
 }
 

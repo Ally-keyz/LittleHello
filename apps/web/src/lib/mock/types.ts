@@ -19,6 +19,7 @@ export interface CreateMockGiftInput {
   voiceVolume: number;
   voiceDurationMs: number | null;
   hasStoredVoice: boolean;
+  images?: string[];
 }
 
 export interface AddMockReplyInput {

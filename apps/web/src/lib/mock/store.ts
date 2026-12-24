@@ -111,6 +111,7 @@ export function createMockGift(input: CreateMockGiftInput, now = new Date()): Mo
     upgradedAt: null,
     voiceDurationMs: input.voiceDurationMs,
     hasStoredVoice: input.hasStoredVoice,
+    images: input.images ?? [],
   };
   const gifts = readGifts();
   gifts.push(gift);

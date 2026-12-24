@@ -115,10 +115,15 @@ export function SharePage() {
         voiceVolume: draft.voiceVolume,
         voiceDurationMs: audio?.durationMs ?? 11_000,
         audio,
+        images: draft.images,
       });
       setPublished(gift);
-    } catch {
-      setPublishError("We couldn’t publish your gift just now. Please try again.");
+    } catch (error) {
+      setPublishError(
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "We couldn’t publish your gift just now. Please try again.",
+      );
     } finally {
       setPublishing(false);
     }

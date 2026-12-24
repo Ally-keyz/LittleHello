@@ -25,6 +25,21 @@ export async function expectMobileFit(page: Page): Promise<void> {
       return style.visibility !== "hidden" && style.display !== "none" && rect.width > 0 && rect.height > 0;
     };
 
+    // Content inside an overflow-hidden/clip ancestor (e.g. the full-screen
+    // memory backdrop) cannot widen the page; the document scrollWidth check
+    // above still catches real horizontal overflow.
+    const isClippedByAncestor = (element: Element): boolean => {
+      let parent = element.parentElement;
+      while (parent && parent !== main && parent !== document.body) {
+        const style = getComputedStyle(parent);
+        if (/(hidden|clip)/.test(style.overflowX) || /(hidden|clip)/.test(style.overflowY) || /(hidden|clip)/.test(style.overflow)) {
+          return true;
+        }
+        parent = parent.parentElement;
+      }
+      return false;
+    };
+
     for (const element of Array.from(document.querySelectorAll("a[href], button"))) {
       if (element.closest("[inert]") || element.hasAttribute("disabled") || !isVisible(element)) {
         continue;
@@ -39,6 +54,9 @@ export async function expectMobileFit(page: Page): Promise<void> {
     if (main) {
       for (const element of Array.from(main.querySelectorAll("*"))) {
         if (element.closest("[inert]") || !isVisible(element)) {
+          continue;
+        }
+        if (isClippedByAncestor(element)) {
           continue;
         }
         const rect = element.getBoundingClientRect();

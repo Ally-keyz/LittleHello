@@ -45,10 +45,25 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     setDraft((previous) => ({ ...previous, audio }));
   }, []);
 
+  const setImages = useCallback<DraftContextValue["setImages"]>((images) => {
+    setDraft((previous) => {
+      const keep = new Set(images.map((image) => image.url));
+      for (const old of previous.images) {
+        if (!keep.has(old.url)) {
+          URL.revokeObjectURL(old.url);
+        }
+      }
+      return { ...previous, images };
+    });
+  }, []);
+
   const resetDraft = useCallback((): void => {
     setDraft((previous) => {
       if (previous.audio) {
         URL.revokeObjectURL(previous.audio.url);
+      }
+      for (const image of previous.images) {
+        URL.revokeObjectURL(image.url);
       }
       return createEmptyDraft();
     });
@@ -56,8 +71,8 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<DraftContextValue>(
-    () => ({ draft, updateDraft, setAudio, resetDraft }),
-    [draft, updateDraft, setAudio, resetDraft],
+    () => ({ draft, updateDraft, setAudio, setImages, resetDraft }),
+    [draft, updateDraft, setAudio, setImages, resetDraft],
   );
 
   return <DraftContext.Provider value={value}>{children}</DraftContext.Provider>;

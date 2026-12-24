@@ -35,6 +35,8 @@ export interface Gift {
   hasStoredVoice: boolean;
   /** True when the API rendered a server-side final mix (preferred playback). */
   hasFinalMix?: boolean;
+  /** Optional photos shown as fading memory snapshots around the voice. */
+  images?: string[];
   /** Present on the publish response: whether the confirmation email was sent. */
   emailSent?: boolean;
 }

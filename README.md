@@ -4,7 +4,7 @@
 
 **Current state:** the React web app is connected end-to-end to the Fastify API and **MongoDB**. A gift published in one browser — with its voice recording, PIN and melody choice — can be opened, verified, played, replied to and managed from any other browser or device that has the link and PIN. Audio is stored in MongoDB **GridFS** (`audio` bucket) and streamed only with a short-lived token issued after the PIN check (or the sender's management token).
 
-Security hardening, email recovery, expiry cleanup, **Socket.IO realtime management updates** (opens, replies, reactions and deletions without refreshing), the **FFmpeg server-side final mix** (voice + melody with prelude and sidechain ducking), CI, Docker builds and frontend tests are in place. **Payment/Stripe is the remaining planned feature** (deferred by request); replies are free and visible on every gift for now.
+Security hardening, email recovery, expiry cleanup, **Socket.IO realtime management updates** (opens, replies, reactions and deletions without refreshing), the **FFmpeg server-side final mix** (voice + melody with prelude and sidechain ducking), **optional photo memories** (up to 6 Cloudinary-hosted photos fading in one by one around the voice 3 seconds before the message ends), CI, Docker builds and frontend tests are in place. **Payment/Stripe is the remaining planned feature** (deferred by request); replies are free and visible on every gift for now.
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -13,6 +13,7 @@ Security hardening, email recovery, expiry cleanup, **Socket.IO realtime managem
 | 2 | API + MongoDB persistence: publish gift + audio upload, gift links, PIN open counting, replies, management, delete | ✅ Done |
 | 3 | Hardening: hashed/encrypted PINs + lockout, signed audio tokens, magic-byte checks, shared rate limits, email delivery/recovery, expiry purge, readiness + request IDs, CI, Docker | ✅ Done |
 | 4 | FFmpeg final mix (prelude + sidechain ducking) stored in GridFS, Socket.IO realtime management updates | ✅ Done |
+| — | Optional photo memories (Cloudinary uploads, orbit around the voice, staggered fade-in 3 s before end) | ✅ Done |
 | — | Real iPhone Safari / Android Chrome device test gate | ⏭ Next |
 | 5 | Upgrade with `PaymentProvider`, verified idempotent webhooks, paid reply gating | Planned (deferred by request) |
 | 6 | Reporting, privacy page, analytics, landing pages | Planned |
@@ -38,6 +39,8 @@ pnpm dev                        # web: http://localhost:5173 · api: http://loca
 > matches `docker-compose.yml`.
 
 No migrations or seed step are needed: collections, indexes, the rate-limit TTL index and the GridFS bucket are created lazily on first use.
+
+Immediately after that, copy the three Cloudinary values from `C:\Users\user\Documents\projects\wizzo\server\.env` into the root `.env` as `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET`, and set `IMAGE_PROVIDER=cloudinary` (or leave `auto`: it uses Cloudinary when all three are present and otherwise stores photos in GridFS). Never commit `.env`.
 
 ### Demo URLs that never touch the database
 
@@ -71,6 +74,8 @@ LittleHello/
 │  │  │  ├─ lib/audioSniff.ts           magic-byte audio container checks
 │  │  │  ├─ lib/mixService.ts           FFmpeg final mix: prelude, sidechain ducking, MP3 output
 │  │  │  ├─ lib/placeholderMelodyAudio.ts  server-side placeholder melody WAV synthesizer
+│  │  │  ├─ lib/imageStore.ts            Cloudinary signed uploads / GridFS fallback / delete
+│  │  │  ├─ lib/imageSniff.ts            JPEG/PNG/WebP/GIF/AVIF magic-byte validation
 │  │  │  ├─ lib/email.ts                console / Resend / disabled email providers
 │  │  │  ├─ lib/emailTemplates.ts       gift link + PIN + management link emails
 │  │  │  ├─ lib/rateLimitStore.ts       shared MongoDB rate-limit store
@@ -79,12 +84,12 @@ LittleHello/
 │  │  │  ├─ scripts/purge.ts            one-off purge script (`pnpm --filter @littlehello/api purge`)
 │  │  │  ├─ app.ts                      buildApp(): helmet, CORS, rate limit, multipart, request id
 │  │  │  └─ server.ts                   entry point
-│  │  ├─ test/                          app, env, MongoDB gift-flow, realtime, security, email, mix tests (59)
+│  │  ├─ test/                          app, env, MongoDB gift-flow, realtime, security, email, mix, image tests (78)
 │  │  └─ package.json · tsconfig*.json · vitest.config.ts
 │  └─ web/                              React 19 + Vite 8 + React Router 7 + lottie-react 3
 │     ├─ Dockerfile · nginx.conf        static production image with SPA fallback
 │     ├─ e2e/                           Playwright: landing, recording, Lottie, 360px, reduced motion,
-│     │                                 full sender flow, realtime management and cross-browser shared-link test (26)
+│     │                                 full sender flow, realtime management, photo memories and shared-link test (28)
 │     ├─ e2e/fixtures/                  generated WAV uploads (no downloaded audio)
 │     ├─ public/favicon.svg
 │     ├─ src/
@@ -103,6 +108,8 @@ LittleHello/
 │     │  │  ├─ lottie/recolor.ts        one orange / black / white palette + runtime recolouring
 │     │  │  ├─ mock/                    local mock store used by unit tests, the preview step and demo routes
 │     │  │  └─ config.ts · cx.ts · format.ts · useRecorder.ts · giftPin.ts · melodyCatalog.ts · occasionMood.ts
+│     │  ├─ components/ImageAttach/     multi-photo picker (up to 6, previews, remove, validation)
+│     │  ├─ components/RecipientMoment/  arrival/listen flow, ListenContent, MemoryBackdrop (full-screen photo memories)
 │     │  ├─ screens/                    LandingPage (lazy), OccasionPage, DedicationPage, RecordPage, PreviewPage,
 │     │  │                              PlanPage, SharePage, GiftPage, ManagePage, NotFoundPage
 │     │  ├─ state/                      GiftDraft context + session persistence
@@ -125,9 +132,11 @@ Database name comes from the path in `MONGODB_URI` (default `littlehello`). Coll
 
 | Collection | Purpose and key fields |
 |---|---|
-| **`gifts`** | `_id` (UUID string), `occasion`, `plan`, `recipientName`, `senderName`, `dedication`, `senderEmail`, `melodySlug`, `melodyExternal`, `musicVolume`, `voiceVolume`, `pinHash` (peppered HMAC-SHA256), `pinSalt`, `pinEncrypted` (AES-256-GCM), `pinFailedAttempts`, `pinLockedUntil`, `managementTokenHash`, `createdAt`, `publishedAt`, `expiresAt`, `firstOpenedAt`, `lastOpenedAt`, `openCount`, `upgradedAt`, `voiceDurationMs`, `hasStoredVoice`, `audio` (raw voice `{ fileId, mimeType, bytes }` or `null`), `mix` (server-rendered final MP3 reference or `null`). Indexes: unique `managementTokenHash`; cleanup index on `expiresAt`. |
+| **`gifts`** | `_id` (UUID string), `occasion`, `plan`, `recipientName`, `senderName`, `dedication`, `senderEmail`, `melodySlug`, `melodyExternal`, `musicVolume`, `voiceVolume`, `pinHash` (peppered HMAC-SHA256), `pinSalt`, `pinEncrypted` (AES-256-GCM), `pinFailedAttempts`, `pinLockedUntil`, `managementTokenHash`, `createdAt`, `publishedAt`, `expiresAt`, `firstOpenedAt`, `lastOpenedAt`, `openCount`, `upgradedAt`, `voiceDurationMs`, `hasStoredVoice`, `audio` (raw voice `{ fileId, mimeType, bytes }` or `null`), `mix` (server-rendered final MP3 reference or `null`), `images` (ordered array of `{ url, publicId }` for optional Cloudinary / GridFS photos). Indexes: unique `managementTokenHash`; cleanup index on `expiresAt`. |
+| **Cloudinary** | Gift photos are uploaded server-side to the Cloudinary folder from `CLOUDINARY_FOLDER` (default `littlehello/gifts`) using the `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` credentials (copied from the wizzo project's `server/.env`); delivery URLs are width/quality optimised by the web app (`f_auto,q_auto:eco,w_720,c_limit`). When Cloudinary isn't configured or `IMAGE_PROVIDER=gridfs`, the API falls back to the local GridFS `images` bucket and serves `/api/v1/images/:id`.
 | **`replies`** | `_id` (UUID string), `giftId`, `kind` (`VOICE` / `TEXT` / `REACTION`), `createdAt`, optional `text` / `emoji` / `audioDurationMs`, `deleteTokenHash`, `audio` (`{ fileId, mimeType, bytes }` or `null`). Index: `(giftId, createdAt)`. |
 | **`audio.files` / `audio.chunks`** | GridFS bucket named `audio` holding raw voice recordings (gift or reply) and the server-rendered final mix MP3, with `metadata.mimeType`, `metadata.kind` (`voice` / `reply` / `mix`) and ownership metadata. |
+| **`images.files` / `images.chunks`** | GridFS bucket named `images` used only as the local/test fallback image provider (when Cloudinary is not configured or `IMAGE_PROVIDER=gridfs`); production uses Cloudinary secure URLs. |
 | **`rate_limits`** | `_id` (rate-limit key), `current`, `expiresAt` (TTL index, `expireAfterSeconds: 0`). Shared across API instances. |
 
 ### API routes
@@ -136,10 +145,11 @@ Database name comes from the path in `MONGODB_URI` (default `littlehello`). Coll
 |---|---|
 | `GET /api/v1/health` | Liveness JSON (does not touch MongoDB) |
 | `GET /api/v1/ready` | Readiness probe: pings MongoDB, returns 200 `{status:"ready"}` or 503 |
-| `POST /api/v1/gifts` | Multipart publish: `metadata` JSON + optional `audio` file. Stores the voice, then renders the FFmpeg final mix (voice + melody, prelude, ducking) into GridFS when audio is present; a failed mix never fails publish. Returns the public gift (including `hasFinalMix`) plus `pin`, `managementToken`, `senderEmail`, `emailSent` (only at creation). Sends the confirmation email. |
+| `POST /api/v1/gifts` | Multipart publish: `metadata` JSON + optional `audio` file + up to 6 optional `image` files (JPEG/PNG/WebP/GIF/AVIF, ≤ 8 MB each). Stores the voice, renders the FFmpeg final mix into GridFS when audio is present, and uploads photos to Cloudinary (or the GridFS fallback). Returns the public gift (including `hasFinalMix` and ordered `images` URLs) plus `pin`, `managementToken`, `senderEmail`, `emailSent` (only at creation). An image upload failure aborts publish cleanly (`502`); a failed mix never fails publish. |
 | `GET /api/v1/gifts/:id` | Public gift for the recipient; omits PIN material, `managementToken`, `senderEmail`. 404 when missing or expired. |
 | `GET /api/v1/gifts/:id/audio?token=…` or `?manage=…` | Streams the voice recording from GridFS. Requires a valid audio token from `POST /open` or the management token; otherwise `401`. |
 | `GET /api/v1/gifts/:id/mix?token=…` or `?manage=…` | Streams the server-rendered final mix MP3 with the same auth as raw audio. `404` when the mix was skipped/failed. |
+| `GET /api/v1/images/:id` | Local GridFS fallback image provider: streams a stored gift photo by its random ObjectId with immutable caching. `404` for invalid/missing ids. |
 | `POST /api/v1/gifts/:id/open` | `{ pin }` — verifies the peppered PIN hash (lockout after `PIN_MAX_ATTEMPTS`), atomically sets `firstOpenedAt`/`lastOpenedAt`/increments `openCount`, and returns `{ ok, openCount, audioToken, audioTokenExpiresAt }`. Wrong PIN → `401`; locked → `429` with `Retry-After`. |
 | `POST /api/v1/gifts/:id/replies` | Multipart reply: `pin`, `kind`, `text` / `emoji` / `audioDurationMs`, optional `audio`. Requires the PIN and respects lockout. Returns the reply plus its one-time `deleteToken`. |
 | `POST /api/v1/replies/:id/delete` | `{ deleteToken }` — deletes the reply and its GridFS audio. |
@@ -194,6 +204,10 @@ Copy `.env.example` to `.env` at the repository root. Never commit `.env`.
 | `PURGE_INTERVAL_MINUTES` | `60` | Expired gift/reply/audio purge cadence (`0` disables the scheduler; the script still works) |
 | `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | Binaries used for the server-side final mix; on Windows point at `ffmpeg.exe`/`ffprobe.exe` if not on `PATH` |
 | `FINAL_MIX_ENABLED` | `true` | Set `false` to skip server mixing (gifts then use the live browser mixer) |
+| `IMAGE_PROVIDER` | `auto` | `auto` uses Cloudinary when all three credentials are set, otherwise GridFS; `cloudinary` requires credentials; `gridfs` for offline/local tests; `disabled` turns photos off |
+| `MAX_IMAGE_BYTES` | `8388608` (8 MB) | Maximum size per attached gift photo (minimum 1024) |
+| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | — | Server-side Cloudinary credentials (keys from the wizzo project). Never exposed to the browser; required when `IMAGE_PROVIDER=cloudinary` |
+| `CLOUDINARY_FOLDER` | `littlehello/gifts` | Cloudinary folder for uploaded gift photos |
 | `EMAIL_PROVIDER` | `console` | `console` (logs metadata only), `resend` (delivers via Resend) or `disabled` |
 | `RESEND_API_KEY` | — | Required when `EMAIL_PROVIDER=resend` |
 | `EMAIL_FROM` | `LittleHello <hello@littlehello.test>` | Sender address for emails |
@@ -212,8 +226,8 @@ Copy `.env.example` to `.env` at the repository root. Never commit `.env`.
 | `pnpm build` | Builds shared → API (`tsc`) and web (`vite build`, route-level code splitting) |
 | `pnpm typecheck` | Strict TypeScript in shared, API and web |
 | `pnpm lint` | ESLint 10 flat config across the workspace |
-| `pnpm test` | Builds shared then runs all Vitest suites (**124 tests**: shared 21, API 59 against MongoDB/FFmpeg, web 44) |
-| `pnpm test:e2e` | Playwright (**26 tests**, 390 × 844, 360 × 800 and desktop). Boots the API on port 3001 against `littlehello_e2e` in MongoDB plus Vite; requires MongoDB on `127.0.0.1:27017` (override with `E2E_MONGODB_URI`) and FFmpeg |
+| `pnpm test` | Builds shared then runs all Vitest suites (**145 tests**: shared 21, API 78 against MongoDB/FFmpeg/image store, web 46) |
+| `pnpm test:e2e` | Playwright (**28 tests**, 390 × 844, 360 × 800 and desktop). Boots the API on port 3001 against `littlehello_e2e` in MongoDB with `IMAGE_PROVIDER=gridfs` plus Vite; requires MongoDB on `127.0.0.1:27017` (override with `E2E_MONGODB_URI`) and FFmpeg; never calls Cloudinary |
 | `pnpm db:up` / `pnpm db:down` | Start/stop MongoDB 8 (with auth) via Docker Compose |
 | `pnpm --filter @littlehello/api purge` | Delete expired gifts, replies and GridFS audio immediately |
 | `pnpm format` | Prettier |
@@ -231,7 +245,7 @@ docker build -f apps/api/Dockerfile -t littlehello-api .
 docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=https://api.example.com -t littlehello-web .
 ```
 
-- **API image:** builds the workspace, installs FFmpeg (`apk add ffmpeg`) and runs `node apps/api/dist/server.js` as the non-root `node` user. Provide `MONGODB_URI` (Atlas/`mongodb+srv` with TLS recommended), a strong `APP_SECRET`, `WEB_ORIGIN`, `APP_PUBLIC_URL`, `EMAIL_PROVIDER=resend` + `RESEND_API_KEY`, and `NODE_ENV=production`. Expose port 3001 behind a TLS-terminating proxy; Socket.IO shares the same port/origin (allow WebSocket upgrade at the proxy).
+- **API image:** builds the workspace, installs FFmpeg (`apk add ffmpeg`) and runs `node apps/api/dist/server.js` as the non-root `node` user. Provide `MONGODB_URI` (Atlas/`mongodb+srv` with TLS recommended), a strong `APP_SECRET`, `WEB_ORIGIN`, `APP_PUBLIC_URL`, `EMAIL_PROVIDER=resend` + `RESEND_API_KEY`, and for photo memories `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` and `IMAGE_PROVIDER=cloudinary` (or `auto`). Expose port 3001 behind a TLS-terminating proxy; Socket.IO shares the same port/origin (allow WebSocket upgrade at the proxy).
 - **Web image:** nginx serving the Vite build with SPA fallback and immutable caching for hashed assets.
 - **Health checks:** use `GET /api/v1/health` for liveness and `GET /api/v1/ready` (MongoDB ping) for readiness. Every response carries `x-request-id`; logs are structured JSON in production.
 - **MongoDB:** enable authentication and TLS, restrict network access, and back up the database (gifts, replies and the `audio` GridFS bucket). The Compose file is for local development only.
@@ -259,10 +273,11 @@ Layout and density are tuned so each main screen **fits the viewport without scr
 - **Recorder (`useRecorder` + `Recorder`):** ready → asking for microphone → recording → recorded, plus denied and error. MediaRecorder chooses `audio/mp4` or WebM/Opus by capability, auto-stops at 60 s, supports "Record again", and accepts uploads ≤ 10 MB and ≤ 60 s after reading real metadata. Voice replies reuse the same component at 30 s with no upload.
 - **Melody search & previews:** search across all 30 built-in placeholder tones and any song via Apple's public iTunes Search API (30-second previews, demo only). Every row has its own Play/Pause button; pressing play never changes the selection, and selecting a melody stops any preview. **No melody** removes the background melody and disables Music volume. External preview metadata is saved on the gift in MongoDB; the mix engine streams the preview through a looping HTML audio element with live volume/ducking and falls back to the synth if it fails. The melody card has a fixed height (230px mobile, 204px at 360px, 340px desktop).
 - **Recording step layout:** **Balance the mix sits exactly 2px under the recorder**; once a recording exists the mixer gains a **Listen to your record** player with live Voice/Music sliders.
+- **Photo memories (optional):** on the dedication step the sender can attach up to **6 photos** (JPG, PNG, WebP, GIF or AVIF, 8 MB each) in a compact single-row strip: 44 px rounded thumbnails with a small remove cross beside an Add photos button, plus clear type/size feedback. This keeps the whole Dedication step inside 360×800 / 390×844 with all 6 photos attached — **no vertical scrolling**. Photos are optional and kept in memory with the draft; Preview shows them before publishing, and publish uploads them (validated by magic bytes) to **Cloudinary** using signed server-side uploads with the keys from the wizzo project (GridFS fallback when Cloudinary isn't configured). On the listen page they become a **full-screen background circle**: super-big **borderless** snapshots (64vw, ~250 px on a 390 px phone, and up to 360 px on desktop) arranged on fixed slots around the whole screen behind all content — the first photo at the upper-right slot, more photos spreading evenly around the screen — like faded flashback memories. Soft mood-coloured veils sit over the photos so headings, the voice card and controls stay readable; on phones the content column narrows to 320 px when memories are attached so the huge background photos frame it. During playback they stay hidden until **3 seconds before the message finishes**, then fade in **one by one** (0.34 s stagger, 0.9 s opacity-only fade to 66% — no pop, no full-screen overlay, no layout shift) and remain in the background. Replaying resets them; reduced motion shows them without animated fade; the gift page still fits the viewport without scrolling. Photos are deleted from Cloudinary when the gift is deleted or purged, and a failed image upload aborts publishing cleanly with a clear message.
 - **Dedication message emoji:** 12 emoji buttons append to the message. When the recipient view opens, trailing emojis pop large in a fixed full-viewport overlay, then return inline after the message in the card; reduced motion skips the overlay.
 - **Preview:** embeds the exact `RecipientMoment` component (arrival → open → listen) inside a rounded-xl card frame. The preview is local and skips the PIN.
 - **Plans:** **Replies are free and visible on both plans for now**; Free keeps the gift 30 days with branding, Full moment 1 year without branding. Selecting Full moment is still a preview — no payment is taken.
-- **Share:** validates email, **publishes the gift + voice recording to `POST /api/v1/gifts`**, copies the link + PIN, offers WhatsApp (generic message, no names in the URL), shows the private management link, and says whether the confirmation email was sent (with the management link inside). The management page can email the links again.
+- **Share:** validates email, **publishes the gift + voice recording + optional photos to `POST /api/v1/gifts`**, copies the link + PIN, offers WhatsApp (generic message, no names in the URL), shows the private management link, and says whether the confirmation email was sent (with the management link inside). The management page can email the links again.
 - **Gift PIN:** generated server-side on publish; shown on the share card and management page. The recipient page verifies through `POST /api/v1/gifts/:id/open`; wrong PIN shows an inline error, repeated failures show the lockout message. A correct PIN starts audio and plays the **Gift Box Lottie**, then reveals the listen view; the sender preview skips the PIN. Demo PIN is `1234`.
 - **Recipient:** arrival on the chosen mood background → PIN → gift-box Lottie reveal → listen view with gift card + reply area on desktop, "Reply with your voice", "Write a note instead", "React with emoji", quiet "Make one for someone". No upgrade/paywall wording.
 - **ReplyPanel:** Voice / Note / Reaction tabs with keyboard arrow support and a 30-emoji reaction grid. Sending posts to `POST /api/v1/gifts/:id/replies` with the recipient's PIN (voice replies upload their audio), folds a note into a paper plane for 1 s and offers "Delete my reply" via the returned one-time delete token.
@@ -279,6 +294,7 @@ Layout and density are tuned so each main screen **fits the viewport without scr
 | Publishing a gift with names, dedication, melody choice, volumes and voice audio | External Apple previews are for evaluation only — production gifts need a licensed melodies contract |
 | FFmpeg final mix: voice + placeholder/Apple-preview melody, 1.2 s prelude, volume levels, sidechain ducking, MP3 stored in GridFS and streamed with the audio token; playable in recipient and management pages (E2E-verified duration) | The live browser mixer remains for preview/demo/mock and as a graceful fallback when FFmpeg or a mix fails |
 | Audio stored in GridFS, magic-byte checked and streamed only with a token / management token | Content is not decoded or malware-scanned beyond container magic bytes + FFmpeg decode attempt |
+| Optional photo memories: up to 6 JPEG/PNG/WebP/GIF/AVIF images (≤ 8 MB each), magic-byte sniffed, signed server-side Cloudinary uploads (from wizzo credentials), full-screen super-big borderless backdrop circle around the voice, staggered fade-in 3 s before the end, deleted with the gift/purge | No in-app cropping/filters, HEIC not accepted, no image moderation; Cloudinary delivery URLs are public (unguessable asset ids); GridFS fallback stores locally for tests/dev without Cloudinary |
 | Real-time management over Socket.IO (opens, replies, reactions, reply/gift deletion) with management-token-auth rooms | No push notifications/email alerts for opens/replies yet |
 | Gift links, hashed + encrypted PINs with lockout, open counting, signed audio tokens, replies (text/reaction/voice), reply delete tokens, management data, resend email, full deletion, expiry purge | Payment/Stripe and paid reply gating; Full moment selection is a preview |
 | Email delivery through Resend when configured (console provider otherwise) | No inbox verification/bounce handling |
@@ -304,8 +320,8 @@ The web data layer lives in `apps/web/src/lib/api.ts` as `createApiClient({ base
 ```bash
 pnpm typecheck
 pnpm lint
-pnpm test          # 124 Vitest tests: shared 21, API 59, web 44
-pnpm test:e2e      # 26 Playwright tests; needs MongoDB + FFmpeg on 127.0.0.1:27017 / PATH
+pnpm test          # 145 Vitest tests: shared 21, API 78, web 46
+pnpm test:e2e      # 28 Playwright tests; needs MongoDB + FFmpeg on 127.0.0.1:27017 / PATH
 ```
 
 The API integration tests use isolated temporary MongoDB databases (dropped afterwards), so local MongoDB must be running. Playwright boots the API against `mongodb://127.0.0.1:27017/littlehello_e2e` and Vite with `VITE_API_BASE_URL=http://127.0.0.1:3001`; set `E2E_MONGODB_URI` to point elsewhere. Playwright uses locally installed Google Chrome by default (`channel: "chrome"`); set `PLAYWRIGHT_CHANNEL=chromium` in CI.
@@ -319,8 +335,9 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 - **FFmpeg final mix:** placeholder melody WAV synthesis (valid RIFF, audible peak, duration), melody URL allowlist (Apple https only, blocks lookalikes/localhost/http), real FFmpeg mix producing MP3 with prelude/ducking, voice-only "No melody" mix, external preview via injected fetch, non-Apple URL rejection, missing-binary failure, publish integration (`hasFinalMix`, token-gated `/mix`, GridFS cleanup on delete) and graceful raw-voice fallback when FFmpeg is unavailable.
 - **Realtime Socket.IO:** handshake rejects invalid tokens, accepts the management token, streams open count increments, text/reaction/voice reply creation (without leaking delete tokens), reply deletion and gift deletion to the matching room, and never delivers another gift's events.
 - **Web API client (mocked fetch):** multipart publish + response mapping, error surfacing, public gift load/404, PIN verification + token capture + lockout messages + server errors, token/management query strings on gift, mix and reply audio, management load/resend/delete, reply create/delete with PIN + audio, local mock fallback with zero network calls.
-- **Web unit tests:** schema limits, plan rules, melody provenance, contrast of palette/moods, gift PIN/melody/message-emoji helpers, mock store, replies visible on Free, ReplyPanel consent/tabs/emoji reactions/send/delete, metadata/noindex, Lottie palette sync, landing page.
-- **Playwright E2E:** landing + sample player; PIN wrong/right + gift-box reveal; melody search/per-row play/No melody/listen-to-record mixer; recording fake mic, denied mic, invalid upload; sender flow against the API (publish with final mix, email-backed share card, management not opened → recipient PIN → premixed audio streamed from API → reply → management opened + reply → delete → unavailable); **realtime management test** (open management page, recipient opens PIN + sends note/reaction + deletes reply in a separate context, management updates live with no reload); **cross-browser fresh-context test** (publish in one context, open/play/reply in a second fresh context, manage in a third, delete and confirm unavailable in a fourth); message emoji surprise; 360 px fit; reduced motion; confetti ending; Lottie moments.
+- **API image storage tests:** image magic-byte sniffing (JPEG/PNG/GIF/WebP/AVIF; rejects text/PDF/HEIC), Cloudinary signed upload/delete requests with injected fetch (signature, form fields, failure statuses), multi-photo publish via GridFS (2 images stored/served/returned in public + management responses, public ids never exposed), non-image/disguised/7-photo rejections, 413 over `MAX_IMAGE_BYTES`, provider failure returning 502 without creating a gift, image cleanup on gift delete and expiry purge.
+- **Web unit tests:** schema limits, plan rules, melody provenance, contrast of palette/moods, gift PIN/melody/message-emoji helpers, mock store, replies visible on Free, ReplyPanel consent/tabs/emoji reactions/send/delete, metadata/noindex, Lottie palette sync, landing page, `MemoryBackdrop` (hidden until visible, first photo fixed at the upper-right full-screen slot, large `64vw` borderless image classes, aria-hidden toggling, opacity fade-in), `giftImageUrl` Cloudinary/API-path resolution.
+- **Playwright E2E:** landing + sample player; PIN wrong/right + gift-box reveal; melody search/per-row play/No melody/listen-to-record mixer; recording fake mic, denied mic, invalid upload; sender flow against the API (publish with final mix, email-backed share card, management not opened → recipient PIN → premixed audio streamed from API → reply → management opened + reply → delete → unavailable); **photo memories tests** (attach 3 photos, remove/re-add one, Dedication no-scroll check, preview backdrop hidden then fade-in before end, publish, fresh-context recipient sees photos hidden then fade in **in order [0,1,2]**, super-big borderless photos (≥ 200 px) in a full-screen backdrop covering the viewport, arranged around the screen centre: upper-right/bottom/upper-left, no fixed pop overlay, mobile fit; plus 6 photos on Dedication at 360×800 with `scrollHeight ≤ innerHeight` and zero horizontal overflow); **realtime management test** (open management page, recipient opens PIN + sends note/reaction + deletes reply in a separate context, management updates live with no reload); **cross-browser fresh-context test** (publish in one context, open/play/reply in a second fresh context, manage in a third, delete and confirm unavailable in a fourth); message emoji surprise; 360 px fit; reduced motion; confetti ending; Lottie moments.
 
 ### Verification performed for this drop
 
@@ -328,8 +345,9 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 |---|---|
 | `pnpm typecheck` | ✅ Pass |
 | `pnpm lint` | ✅ Pass |
-| `pnpm test` | ✅ 21 shared + 59 API + 44 web = **124 passed** (API includes real FFmpeg + Socket.IO tests) |
-| `pnpm test:e2e` (Chrome, API + local MongoDB + FFmpeg) | ✅ **26 passed** (includes realtime management and premix playback) |
+| `pnpm test` | ✅ 21 shared + 78 API + 46 web = **145 passed** (API includes real FFmpeg + Socket.IO + GridFS image tests) |
+| `pnpm test:e2e` (Chrome, API + local MongoDB + FFmpeg + GridFS images) | ✅ **28 passed** (includes realtime management, premix playback, super-big full-screen photo-memory backdrop with one-by-one fade-in and the 360×800 six-photo Dedication no-scroll check) |
+| Cloudinary | ✅ Credentials from wizzo verified with signed upload + destroy smoke calls (HTTP 200, admin lookup `resources: 0`, cache-busted delivery URL `404`). Also exercised through the real API publish → Cloudinary delivery URL (200 `image/png`) → gift delete path. Automated tests never call Cloudinary (`IMAGE_PROVIDER=gridfs` / fake fetch) |
 | `pnpm build` | ✅ shared, API, web; initial JS ≈ 466 kB (151 kB gzip), no chunk-size warning (ManagePage chunk ≈ 58 kB with socket.io-client, lazy) |
 | FFmpeg final mix | ✅ FFmpeg 9.1 essentials installed locally; API renders MP3 with prelude + sidechain ducking; E2E asserts recipient timer shows the full premixed duration (`0:06` for the 5 s fixture) |
 | API dist smoke | ✅ `/api/v1/health` 200, unknown gift 404 |
@@ -345,7 +363,8 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 - Random UUID gift IDs; separate random management token (32 bytes, base64url) and per-reply delete token (24 bytes); only SHA-256 hashes stored in MongoDB.
 - **PINs:** per-gift salted HMAC-SHA256 hash (peppered with `APP_SECRET`) + AES-256-GCM ciphertext for management display; never plaintext in MongoDB. Per-gift lockout after `PIN_MAX_ATTEMPTS` (default 5) for `PIN_LOCK_MINUTES` (default 15), applied to both `/open` and reply creation, with `Retry-After`.
 - **Audio access:** gift and reply audio require either a short-lived HMAC audio token (issued by `/open`, default 2 h) bound to the gift ID, or the private management token. Missing/invalid → `401`.
-- **Uploads:** size capped by `MAX_AUDIO_BYTES` via `@fastify/multipart`; MIME must be `audio/*`; magic-byte sniffing must confirm a known audio container (WAV, AIFF, FLAC, Ogg, WebM/Matroska, MP4/M4A, MP3, AAC); the sniffed type is what gets stored. The FFmpeg decode attempt is an additional validation layer for the mix.
+- **Uploads:** audio size capped by `MAX_AUDIO_BYTES` via `@fastify/multipart`; MIME must be `audio/*`; magic-byte sniffing must confirm a known audio container (WAV, AIFF, FLAC, Ogg, WebM/Matroska, MP4/M4A, MP3, AAC); the sniffed type is what gets stored. The FFmpeg decode attempt is an additional validation layer for the mix.
+- **Photos:** up to 6 optional images per gift, each ≤ `MAX_IMAGE_BYTES` (8 MB); MIME must be `image/*` and magic bytes must confirm JPEG, PNG, WebP, GIF or AVIF. Uploads run server-side to Cloudinary with signed requests (API secret stays on the server), only the delivery URL is returned publicly (provider public ids stay in MongoDB), and images are deleted on failed publish rollback, gift deletion and expiry purge. GridFS fallback ids are random ObjectIds served with immutable caching.
 - **Realtime:** Socket.IO handshake requires the private management token (hashed lookup); sockets join only their gift's room, so no cross-gift or recipient eavesdropping. Socket.IO CORS uses the same origin allowlist as REST.
 - **External melodies:** only `https://` URLs on `*.apple.com` / `*.mzstatic.com` are fetched for the final mix, with redirects disabled, a 10 s timeout, an 8 MB cap and audio magic-byte verification.
 - Public gift responses omit PIN material, `managementToken`, `senderEmail`; reply lists from management omit delete tokens.
@@ -374,6 +393,7 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 - A reply can be deleted immediately after sending; after closing the panel there is no "my replies" list yet.
 - Any-song melody search uses Apple's public iTunes Search API and its 30-second preview URLs for evaluation only. The server-side final mix fetches those previews from Apple's CDN; if the fetch fails or the host is not allowed, publishing still succeeds and the browser plays the live mix instead.
 - Final mixes are rendered synchronously during publish (typically well under a second for a short note) and stored as 128 kbps MP3; if FFmpeg is missing or fails, `hasFinalMix` is false and the browser falls back to live Web Audio mixing. The management page's own player also uses the premix when available.
+- **Photo memories:** photo upload requires Cloudinary (or the GridFS fallback) to be reachable at publish time; if the image provider fails, publishing returns `502` with a clear message and stores nothing. Cloudinary delivery URLs are public (unguessable asset paths) so anyone given a URL could fetch the photo; only Cloudinary's secure URLs are exposed to clients. HEIC/HEIF, animated AVIF and in-app cropping/filters are not supported. Like audio, selected photos are kept in memory only and are lost on a page reload before publishing.
 - Real-time updates require a WebSocket connection to the API origin (Socket.IO shares port 3001). If the socket is down, management shows the reconnecting dot and falls back to refresh/REST re-sync on reconnect.
 - Recording mic flow and audio playback were verified in Chrome only; iPhone Safari and Android Chrome are part of the next test gate.
 - Changing `APP_SECRET` invalidates existing PIN hashes, encrypted PINs and audio tokens (gifts would need re-issuing).
@@ -385,7 +405,7 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 
 1. Start MongoDB (`pnpm db:up` with Docker, or use your local service and set `MONGODB_URI=mongodb://127.0.0.1:27017/littlehello` in `.env`), copy `.env.example` to `.env`, then `pnpm install && pnpm dev` → open `http://localhost:5173` at 390 × 844.
 2. Tap **Hear a sample**, then walk **Make a little moment** with an uploaded voice note (or record from a phone/mic).
-3. On the Record step, try searching a song, press its Play button, then select it; continue to Preview and open the embedded envelope to hear music ducking under the voice.
+3. On the **dedication** step, optionally attach 1–6 photos (try 3) to see the memory circle in Preview; on the Record step, try searching a song, press its Play button, then select it; continue to Preview and open the embedded envelope to hear music ducking under the voice — the photos fade in one by one around the voice player during the last 3 seconds. Publish with the photos to upload them to Cloudinary (or GridFS in tests).
 4. Publish a Free gift: the success card shows the link and 4-digit PIN, and the API has already rendered the final mix. Open the management link in one window and the gift link in a **different browser/private window**: enter the PIN there and watch **Opened** flip live on the management page; send a note or reaction and see it appear live; delete the reply and watch it disappear live. `/gift/demo` uses PIN `1234`.
 5. Try a wrong PIN five times on a real gift to see the lockout message.
 6. Open `/manage/demo` (Free) and `/manage/demo?plan=full` (Full moment badge).
