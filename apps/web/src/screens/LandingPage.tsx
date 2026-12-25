@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { findMelody, PLACEHOLDER_MELODIES } from "@littlehello/shared";
 import { Button } from "../components/Button/Button.js";
@@ -9,11 +9,13 @@ import { ScreenLayout } from "../components/ScreenLayout/ScreenLayout.js";
 import { Wordmark } from "../components/Wordmark/Wordmark.js";
 import { useDocumentMeta } from "../hooks/useDocumentMeta.js";
 import { MELODY_PRELUDE_SECONDS } from "../lib/audio/giftMixEngine.js";
+import { loadSampleVoice } from "../lib/audio/sampleVoice.js";
 import { useGiftMix } from "../lib/audio/useGiftMix.js";
 import { useDraft } from "../state/useDraft.js";
 
 const SAMPLE_DEDICATION = "For you — a little something to make today feel brighter.";
-const SAMPLE_DURATION_MS = 9000;
+/** Length of the bundled 5-second real sample voice clip. */
+const SAMPLE_VOICE_MS = 5000;
 
 function sampleMelody() {
   return (
@@ -29,26 +31,64 @@ export function LandingPage() {
   useDocumentMeta("LittleHello — Make a little moment matter.");
   const { resetDraft } = useDraft();
   const [sampleOpen, setSampleOpen] = useState(false);
+  const [sampleVoice, setSampleVoice] = useState<Blob | null>(null);
+  const [samplePlayWhenReady, setSamplePlayWhenReady] = useState(false);
   const reduceMotion = useReducedMotion() ?? false;
   const melody = sampleMelody();
+
+  // The sample uses a bundled real voice clip (never a synthetic dummy voice).
+  useEffect(() => {
+    let cancelled = false;
+    loadSampleVoice()
+      .then((blob) => {
+        if (!cancelled) {
+          setSampleVoice(blob);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSamplePlayWhenReady(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const sampleMix = useGiftMix({
     melody,
-    voice: { kind: "placeholder", durationSec: SAMPLE_DURATION_MS / 1000 },
+    voice: sampleVoice ? { kind: "blob", blob: sampleVoice } : null,
     voiceVolume: 0.92,
     musicVolume: 0.36,
-    durationHintMs: SAMPLE_DURATION_MS,
+    durationHintMs: SAMPLE_VOICE_MS,
     voicePreludeSeconds: MELODY_PRELUDE_SECONDS,
   });
+  const { unlock: unlockSample, play: playSample } = sampleMix;
+
+  // If the clip was still loading when the user tapped, start it once ready.
+  useEffect(() => {
+    if (!sampleOpen || !samplePlayWhenReady || !sampleVoice) {
+      return;
+    }
+    setSamplePlayWhenReady(false);
+    void playSample();
+  }, [sampleOpen, samplePlayWhenReady, sampleVoice, playSample]);
 
   const toggleSample = (): void => {
     if (sampleOpen) {
       sampleMix.pause();
       setSampleOpen(false);
+      setSamplePlayWhenReady(false);
       return;
     }
     setSampleOpen(true);
-    // Started directly from the tap so the browser allows audio.
-    void sampleMix.play();
+    // Unlock the audio context inside the tap so iOS Safari allows playback.
+    unlockSample();
+    if (sampleVoice) {
+      void playSample();
+    } else {
+      setSamplePlayWhenReady(true);
+    }
   };
 
   return (
@@ -129,7 +169,7 @@ export function LandingPage() {
                 A little sample
               </span>
               <span className="whitespace-nowrap font-mono text-[0.5625rem] font-medium tracking-[0.02em] text-ink-muted">
-                Placeholder voice &amp; melody
+                Sample voice &amp; melody
               </span>
             </div>
             <GiftCard

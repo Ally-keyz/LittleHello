@@ -23,6 +23,7 @@ import { Waveform } from "../Waveform/Waveform.js";
 import { Wordmark } from "../Wordmark/Wordmark.js";
 import { deleteManagedGift, loadReplyAudio, sendManagementEmail } from "../../lib/api.js";
 import { MELODY_PRELUDE_SECONDS, type VoiceSource } from "../../lib/audio/giftMixEngine.js";
+import { loadSampleVoice } from "../../lib/audio/sampleVoice.js";
 import { useGiftMix } from "../../lib/audio/useGiftMix.js";
 import { cx } from "../../lib/cx.js";
 import { formatClock, formatDate, formatDateTime } from "../../lib/format.js";
@@ -31,7 +32,7 @@ import type { Gift, Reply } from "../../lib/models.js";
 import { useAudioBlob } from "../../lib/useAudioBlob.js";
 import { DeletedMoment } from "./DeletedMoment.js";
 
-const PLACEHOLDER_VOICE_MS = 11_000;
+const DEFAULT_VOICE_MS = 11_000;
 
 const INLINE_ERROR =
   "rounded-xl bg-danger-soft px-3 py-2 text-[0.75rem] font-medium leading-snug text-danger";
@@ -42,7 +43,8 @@ export interface ManageGiftViewProps {
   initialGift: Gift;
   initialReplies: Reply[];
   manageToken: string;
-  voice: VoiceSource;
+  /** The real recording/mix blob, or null if it could not be loaded. */
+  voice: VoiceSource | null;
   isDemo: boolean;
   /** Defined in live API mode: whether the realtime socket is connected. */
   liveConnected?: boolean;
@@ -94,9 +96,10 @@ export function ManageGiftView({
     voiceVolume: premixed ? 1 : gift.voiceVolume,
     musicVolume: premixed ? 0 : gift.musicVolume,
     durationHintMs:
-      (gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) + (premixed ? 1200 : 0),
+      (gift.voiceDurationMs ?? DEFAULT_VOICE_MS) + (premixed ? 1200 : 0),
     voicePreludeSeconds: premixed ? 0 : MELODY_PRELUDE_SECONDS,
   });
+  const hasVoice = voice !== null;
 
   const openDelete = (): void => {
     setDeleteOpen(true);
@@ -306,8 +309,12 @@ export function ManageGiftView({
             currentTimeMs={mix.currentTimeMs}
             durationMs={mix.durationMs}
             levels={mix.levels}
-            onToggle={() => void mix.toggle()}
-            error={mix.error}
+            onToggle={() => {
+              if (hasVoice) {
+                void mix.toggle();
+              }
+            }}
+            error={mix.error ?? (hasVoice ? null : "This recording couldn’t be loaded.")}
           />
         </section>
 
@@ -457,9 +464,16 @@ function VoiceReply({
   isDemo: boolean;
   manageToken: string;
 }) {
-  const audio = useAudioBlob(reply.id, (replyId) =>
-    loadReplyAudio(replyId, { isDemo, manageToken }),
-  );
+  const audio = useAudioBlob(reply.id, async (replyId) => {
+    const stored = await loadReplyAudio(replyId, { isDemo, manageToken });
+    if (stored) {
+      return stored;
+    }
+    // Built-in demo voice replies have no stored audio: play the bundled real
+    // sample clip. Missing real replies are reported as unavailable instead
+    // of ever playing a synthetic dummy voice.
+    return isDemo ? loadSampleVoice() : null;
+  });
 
   if (audio.loading) {
     return (
@@ -472,11 +486,18 @@ function VoiceReply({
     );
   }
 
-  const voice: VoiceSource = audio.blob
-    ? { kind: "blob", blob: audio.blob }
-    : { kind: "placeholder", durationSec: (reply.audioDurationMs ?? 9000) / 1000 };
+  if (!audio.blob) {
+    return (
+      <div className="flex flex-col gap-1.5 md:gap-2">
+        <Waveform active={false} bars={28} seed={21} dense />
+        <p className="text-[0.7rem] leading-snug text-ink-muted md:text-[0.75rem]">
+          This voice reply couldn’t be loaded.
+        </p>
+      </div>
+    );
+  }
 
-  return <VoiceReplyPlayer reply={reply} voice={voice} />;
+  return <VoiceReplyPlayer reply={reply} voice={{ kind: "blob", blob: audio.blob }} />;
 }
 
 function VoiceReplyPlayer({ reply, voice }: { reply: Reply; voice: VoiceSource }) {

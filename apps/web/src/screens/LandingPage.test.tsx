@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderApp } from "../test/renderApp.js";
+
+// The landing test never needs the audio bytes; keep the sample loader pending
+// so no browser AudioContext is touched in jsdom.
+vi.mock("../lib/audio/sampleVoice.js", () => ({
+  loadSampleVoice: vi.fn(() => new Promise<Blob>(() => undefined)),
+}));
 
 describe("Landing page", () => {
   it("shows the wordmark, headline, one-line promise and exactly the two entry buttons", async () => {
@@ -33,7 +39,7 @@ describe("Landing page", () => {
     expect(screen.getByRole("button", { name: "Hide the sample" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Sample gift" })).toBeInTheDocument();
     expect(screen.getByText("A little sample")).toBeInTheDocument();
-    expect(screen.getByText("Placeholder voice & melody")).toBeInTheDocument();
+    expect(screen.getByText("Sample voice & melody")).toBeInTheDocument();
     expect(
       screen.getByText("For you — a little something to make today feel brighter."),
     ).toBeInTheDocument();

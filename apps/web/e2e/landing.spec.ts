@@ -21,15 +21,15 @@ test.describe("Landing (390 × 844)", () => {
     await page.getByRole("button", { name: "Hear a sample" }).click();
 
     await expect(page.getByText("A little sample")).toBeVisible();
-    await expect(page.getByText("Placeholder voice & melody")).toBeVisible();
+    await expect(page.getByText("Sample voice & melody")).toBeVisible();
 
     // Audio only starts from the tap; once playing the button becomes Pause.
     const pause = page.getByRole("button", { name: "Pause message" });
     await expect(pause).toBeVisible({ timeout: 10_000 });
-    // Melody leads for 1.2 s, then the voice starts and the analyser waveform moves.
+    // Melody leads for 1.2 s, then the real sample voice starts (5 s clip).
     await expect
       .poll(async () => page.locator("article").innerText(), { timeout: 10_000 })
-      .toMatch(/0:0[1-8] \/ 0:09/);
+      .toMatch(/0:0[1-5] \/ 0:05/);
     const waveform = page.locator("[data-active]").first();
     await expect(waveform).toHaveAttribute("data-active", "true");
 

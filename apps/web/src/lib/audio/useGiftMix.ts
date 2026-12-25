@@ -12,7 +12,8 @@ export interface UseGiftMixOptions {
   melodyAudioUrl?: string | null | undefined;
   /** False for voice-only gifts (no background melody). */
   musicEnabled?: boolean;
-  voice: VoiceSource;
+  /** The real recording, or null while it is still loading. */
+  voice: VoiceSource | null;
   /** 0..1 */
   voiceVolume: number;
   /** 0..1 */
@@ -29,6 +30,8 @@ export interface GiftMixController {
   durationMs: number;
   levels: number[];
   error: string | null;
+  /** Unlocks the AudioContext inside a tap without playing any audio. */
+  unlock: () => void;
   play: () => Promise<void>;
   pause: () => void;
   toggle: () => Promise<void>;
@@ -64,9 +67,8 @@ export function useGiftMix({
   const [levels, setLevels] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const voiceBlob = voice.kind === "blob" ? voice.blob : null;
-  const placeholderSeconds = voice.kind === "placeholder" ? (voice.durationSec ?? 11) : null;
-  const voiceRef = useRef<VoiceSource>(voice);
+  const voiceBlob = voice?.kind === "blob" ? voice.blob : null;
+  const voiceRef = useRef<VoiceSource | null>(voice);
   voiceRef.current = voice;
 
   // Keep the latest volumes available when a new engine is constructed.
@@ -96,15 +98,13 @@ export function useGiftMix({
     };
   }, [melody, melodyAudioUrl, musicEnabled, durationHintMs, voicePreludeSeconds]);
 
-  // A late-arriving voice recording (e.g. fetched after PIN verification) is
-  // swapped into the running engine instead of rebuilding it, so playback
-  // started inside the tap keeps going.
+  // The real recording arrives after PIN verification and audio-token fetch.
+  // Hand it to the running engine; it is only ever played once it is a real
+  // blob — there is no synthetic placeholder voice.
   useEffect(() => {
-    const voiceSource: VoiceSource = voiceBlob
-      ? { kind: "blob", blob: voiceBlob }
-      : { kind: "placeholder", durationSec: placeholderSeconds ?? 11 };
+    const voiceSource: VoiceSource | null = voiceBlob ? { kind: "blob", blob: voiceBlob } : null;
     engineRef.current?.setVoice(voiceSource);
-  }, [voiceBlob, placeholderSeconds]);
+  }, [voiceBlob]);
 
   useEffect(() => {
     engineRef.current?.setVolumes(voiceVolume, musicVolume);
@@ -133,6 +133,10 @@ export function useGiftMix({
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
   }, [snapshot.playing]);
+
+  const unlock = useCallback((): void => {
+    engineRef.current?.unlock();
+  }, []);
 
   const play = useCallback(async (): Promise<void> => {
     const engine = engineRef.current;
@@ -178,6 +182,7 @@ export function useGiftMix({
     durationMs: snapshot.durationMs,
     levels,
     error,
+    unlock,
     play,
     pause,
     toggle,

@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+
+vi.mock("../audio/sampleVoice.js", () => ({
+  loadSampleVoice: vi.fn(async () => new Blob(["sample-voice"], { type: "audio/mpeg" })),
+}));
 import { renderApp } from "../../test/renderApp.js";
 import {
   addMockReply,

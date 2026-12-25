@@ -21,7 +21,8 @@ import { Wordmark } from "../Wordmark/Wordmark.js";
 
 export interface RecipientMomentProps {
   gift: Gift;
-  voice: VoiceSource;
+  /** The real recording, or null while it is still loading (never a dummy voice). */
+  voice: VoiceSource | null;
   durationHintMs?: number;
   /** True when `voice` is a server-rendered final mix (prelude + ducking baked in). */
   premixed?: boolean;
@@ -68,6 +69,9 @@ export function RecipientMoment({
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinChecking, setPinChecking] = useState(false);
   const [openingWithoutPin, setOpeningWithoutPin] = useState(false);
+  /** True once the PIN/open check accepted; waits for the real recording to start. */
+  const [openAccepted, setOpenAccepted] = useState(false);
+  const playedRef = useRef(false);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
   const { melody, audioUrl: melodyAudioUrl, musicEnabled } = resolveGiftMelody(gift);
   const hintMs = durationHintMs ?? gift.voiceDurationMs ?? 11_000;
@@ -88,6 +92,26 @@ export function RecipientMoment({
     // the card appears — "melody, then voice".
     voicePreludeSeconds: premixed ? 0 : MELODY_PRELUDE_SECONDS,
   });
+
+  const voiceBlob = voice ? voice.blob : null;
+  const { unlock: unlockMix, play: playMix } = mix;
+  const startPlaybackIfReady = useCallback((): void => {
+    if (playedRef.current || !voiceBlob) {
+      return;
+    }
+    playedRef.current = true;
+    unlockMix();
+    void playMix();
+  }, [playMix, unlockMix, voiceBlob]);
+
+  // Live API gifts fetch the real recording only after /open issues an audio
+  // token. Start playback the moment that real blob arrives — never before,
+  // and never with a placeholder voice.
+  useEffect(() => {
+    if (openAccepted) {
+      startPlaybackIfReady();
+    }
+  }, [openAccepted, startPlaybackIfReady]);
 
   useEffect(() => {
     if (stage === "opening") {
@@ -111,11 +135,12 @@ export function RecipientMoment({
   }, []);
 
   const handleOpen = (): void => {
-    if (stage !== "arrival" || live) {
+    if (stage !== "arrival" || live || !voiceBlob) {
       return;
     }
-    // Call play() synchronously inside the tap so iOS Safari unlocks audio.
-    void mix.play();
+    // Preview recordings are already in memory: play the real audio inside
+    // the tap (unlocking iOS Safari) and show the opening envelope transition.
+    startPlaybackIfReady();
     setStage("opening");
     onOpen?.();
   };
@@ -124,35 +149,36 @@ export function RecipientMoment({
     if (stage !== "arrival" || !live || openingWithoutPin) {
       return;
     }
+    // Unlock the AudioContext synchronously inside the tap so the real
+    // recording can play once it finishes loading (iOS Safari).
+    unlockMix();
     if (!onVerifyPin) {
       // Local/demo gift without a server check: open straight away.
       setPinError(null);
-      void mix.play();
+      setOpenAccepted(true);
+      startPlaybackIfReady();
       setStage("box");
       onOpen?.();
       return;
     }
     setOpeningWithoutPin(true);
     setPinError(null);
-    // Call play() synchronously inside the tap so iOS Safari unlocks audio.
-    // If the open check fails we pause again and stay on the arrival screen.
-    void mix.play();
     try {
       const result = await onVerifyPin("");
       if (!result.ok) {
-        mix.pause();
         setPinError(
           result.message ?? "We couldn’t open this gift right now. Please try again.",
         );
         return;
       }
     } catch {
-      mix.pause();
       setPinError("We couldn’t open this gift right now. Please try again.");
       return;
     } finally {
       setOpeningWithoutPin(false);
     }
+    setOpenAccepted(true);
+    startPlaybackIfReady();
     setStage("box");
     onOpen?.();
   };
@@ -168,6 +194,9 @@ export function RecipientMoment({
       pinInputRef.current?.focus();
       return;
     }
+    // Unlock the AudioContext synchronously inside the submit gesture; the
+    // real recording starts when its blob arrives, never a dummy voice.
+    unlockMix();
     if (onVerifyPin) {
       setPinChecking(true);
       try {
@@ -193,8 +222,8 @@ export function RecipientMoment({
       return;
     }
     setPinError(null);
-    // Call play() synchronously inside the tap so iOS Safari unlocks audio.
-    void mix.play();
+    setOpenAccepted(true);
+    startPlaybackIfReady();
     setStage("box");
     onOpen?.();
   };
@@ -379,7 +408,7 @@ export function RecipientMoment({
                           handleOpen();
                         }
                       }}
-                      disabled={stage !== "arrival" || openingWithoutPin}
+                      disabled={stage !== "arrival" || openingWithoutPin || (!live && !voiceBlob)}
                       trailingIcon={<ArrowRightIcon />}
                     >
                       {stage === "arrival" && !openingWithoutPin

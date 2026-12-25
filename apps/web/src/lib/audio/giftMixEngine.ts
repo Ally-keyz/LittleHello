@@ -1,11 +1,9 @@
 import type { MelodyDescriptor } from "@littlehello/shared";
 import { readAnalyserLevels, readAnalyserRms, WAVEFORM_BARS } from "./analyser.js";
 import { MelodySynth } from "./melodySynth.js";
-import { createPlaceholderVoiceBuffer } from "./placeholderVoice.js";
 
-export type VoiceSource =
-  | { kind: "blob"; blob: Blob }
-  | { kind: "placeholder"; durationSec?: number };
+/** Only a real recording can be played — there is no synthetic placeholder voice. */
+export type VoiceSource = { kind: "blob"; blob: Blob };
 
 export interface GiftMixOptions {
   melody: MelodyDescriptor;
@@ -13,7 +11,8 @@ export interface GiftMixOptions {
   melodyAudioUrl?: string | null | undefined;
   /** False when the sender removed the background melody (voice only). */
   musicEnabled?: boolean;
-  voice: VoiceSource;
+  /** The real voice recording, or null while it is still loading. */
+  voice: VoiceSource | null;
   /** 0..1 */
   voiceVolume: number;
   /** 0..1 */
@@ -57,7 +56,7 @@ function awaitBytes(blob: Blob): Promise<ArrayBuffer> {
  */
 export class GiftMixEngine {
   private readonly options: GiftMixOptions;
-  private voice: VoiceSource;
+  private voice: VoiceSource | null;
   private context: AudioContext | null = null;
   private voiceBuffer: AudioBuffer | null = null;
   private voiceGain: GainNode | null = null;
@@ -153,11 +152,33 @@ export class GiftMixEngine {
     this.applyMusicGain();
   }
 
+  /**
+   * Unlocks/resumes the AudioContext synchronously inside a user gesture so the
+   * real recording can start as soon as it finishes loading (iOS Safari).
+   * Never plays any audio by itself and never plays a synthetic placeholder.
+   */
+  unlock(): void {
+    if (this.destroyed) {
+      return;
+    }
+    try {
+      const context = this.ensureContext();
+      void context.resume().catch(() => undefined);
+    } catch {
+      // Audio isn't available in this environment; play() reports failures.
+    }
+  }
+
   async play(): Promise<void> {
     if (this.destroyed) {
       throw new Error("This player has been closed.");
     }
     if (this.playing) {
+      return;
+    }
+    // Only the real recording is ever played. If it is still loading, stay
+    // silent — callers start playback again once the blob arrives.
+    if (!this.voice) {
       return;
     }
     // Start/resume the AudioContext and external preview synchronously inside
@@ -237,21 +258,20 @@ export class GiftMixEngine {
   }
 
   /**
-   * Swap the voice source without interrupting playback. The recipient page
-   * starts playback synchronously inside the PIN tap (using the placeholder
-   * while the token-gated recording is fetched) and then calls this as soon
-   * as the real blob has loaded and decoded.
+   * Updates (or clears) the real voice recording. If a recording is already
+   * playing, the new buffer is decoded and swapped in seamlessly; a null voice
+   * pauses playback rather than ever falling back to synthetic audio.
    */
-  setVoice(next: VoiceSource): void {
+  setVoice(next: VoiceSource | null): void {
     if (this.destroyed) {
       return;
     }
     const same =
-      this.voice.kind === next.kind &&
-      (next.kind === "blob"
-        ? this.voice.kind === "blob" && this.voice.blob === next.blob
-        : this.voice.kind === "placeholder" &&
-          this.voice.durationSec === next.durationSec);
+      this.voice === next ||
+      (this.voice !== null &&
+        next !== null &&
+        this.voice.kind === next.kind &&
+        this.voice.blob === next.blob);
     if (same) {
       return;
     }
@@ -260,13 +280,12 @@ export class GiftMixEngine {
       this.voiceBuffer = null;
       return;
     }
-    const context = this.context;
-    if (!context) {
+    if (!next) {
+      this.pause();
       return;
     }
-    if (next.kind === "placeholder") {
-      this.voiceBuffer = createPlaceholderVoiceBuffer(context, next.durationSec ?? 11);
-      this.replacePlayingVoice(this.voiceBuffer);
+    const context = this.context;
+    if (!context) {
       return;
     }
     const expected = next;
@@ -279,7 +298,7 @@ export class GiftMixEngine {
         this.replacePlayingVoice(decoded);
       })
       .catch(() => {
-        // Keep the placeholder voice if the recording cannot be decoded.
+        // Keep playing silence instead of substituting any synthetic voice.
       });
   }
 
@@ -466,15 +485,15 @@ export class GiftMixEngine {
     if (!context) {
       throw new Error("Audio is not ready.");
     }
-    if (this.voice.kind === "placeholder") {
-      this.voiceBuffer = createPlaceholderVoiceBuffer(context, this.voice.durationSec ?? 11);
-      return;
+    const voice = this.voice;
+    if (!voice) {
+      throw new Error("The recording isn’t ready yet.");
     }
     let decoded: AudioBuffer;
     try {
-      decoded = await context.decodeAudioData(await awaitBytes(this.voice.blob));
+      decoded = await context.decodeAudioData(await awaitBytes(voice.blob));
     } catch {
-      throw new Error("We couldn't play that recording in this browser.");
+      throw new Error("We couldn’t play that recording in this browser.");
     }
     this.voiceBuffer = decoded;
   }

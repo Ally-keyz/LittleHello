@@ -11,7 +11,7 @@ import type { Gift } from "../lib/models.js";
 import { displayNames } from "../state/draftDisplay.js";
 import { useDraft } from "../state/useDraft.js";
 
-const PLACEHOLDER_VOICE_MS = 11_000;
+const DEFAULT_VOICE_MS = 11_000;
 
 export function PreviewPage() {
   useDocumentMeta("Preview your gift · LittleHello", true);
@@ -44,7 +44,7 @@ export function PreviewPage() {
       lastOpenedAt: null,
       openCount: 0,
       upgradedAt: null,
-      voiceDurationMs: draft.audio?.durationMs ?? PLACEHOLDER_VOICE_MS,
+      voiceDurationMs: draft.audio?.durationMs ?? DEFAULT_VOICE_MS,
       hasStoredVoice: hasAudio,
       images: imageUrls,
     };
@@ -64,9 +64,10 @@ export function PreviewPage() {
     names.dedication,
   ]);
 
-  const voice: VoiceSource = draft.audio
+  // Only the real recording is previewed — no synthetic placeholder voice.
+  const voice: VoiceSource | null = draft.audio
     ? { kind: "blob", blob: draft.audio.blob }
-    : { kind: "placeholder", durationSec: PLACEHOLDER_VOICE_MS / 1000 };
+    : null;
 
   return (
     <ScreenLayout
@@ -94,8 +95,8 @@ export function PreviewPage() {
           className="max-w-[640px] rounded-xl border border-border bg-paper px-3 py-2 text-[0.72rem] leading-snug text-ink-muted"
           role="note"
         >
-          There’s no recording in this browser session, so this preview uses a soft placeholder
-          voice. Go back to add yours before you send.
+          There’s no recording in this browser session, so there’s nothing to play yet. Go back
+          and add yours before you send.
         </p>
       ) : null}
 
@@ -103,7 +104,7 @@ export function PreviewPage() {
         <RecipientMoment
           gift={previewGift}
           voice={voice}
-          durationHintMs={draft.audio?.durationMs ?? PLACEHOLDER_VOICE_MS}
+          durationHintMs={draft.audio?.durationMs ?? DEFAULT_VOICE_MS}
           embedded
           mode="preview"
           headingLevel={2}

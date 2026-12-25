@@ -15,12 +15,13 @@ import {
   type PinVerificationResult,
 } from "../lib/api.js";
 import type { VoiceSource } from "../lib/audio/giftMixEngine.js";
+import { loadSampleVoice } from "../lib/audio/sampleVoice.js";
 import { DEMO_GIFT_ID } from "../lib/mock/demo.js";
 import { getMockGift, recordMockGiftOpen } from "../lib/mock/store.js";
 import type { Gift } from "../lib/models.js";
 import { useAudioBlob } from "../lib/useAudioBlob.js";
 
-const PLACEHOLDER_VOICE_MS = 11_000;
+const DEFAULT_VOICE_MS = 11_000;
 
 /**
  * Recipient page. Loads a gift from the API (or the built-in demo / mock
@@ -73,15 +74,24 @@ export function GiftPage() {
   // a server-side final mix, prefer it (single premixed track with prelude and
   // ducking baked in); otherwise the browser mixes voice + melody live.
   const usePremix = !useLocal && Boolean(gift?.hasFinalMix);
+  const usesBundledSample = useLocal && isDemo && Boolean(gift) && !gift?.hasStoredVoice;
   const audioKey =
-    gift && (useLocal ? gift.hasStoredVoice : pinVerified && (usePremix || gift.hasStoredVoice))
+    gift &&
+    (useLocal
+      ? gift.hasStoredVoice || isDemo
+      : pinVerified && (usePremix || gift.hasStoredVoice))
       ? gift.id
       : null;
-  const audio = useAudioBlob(audioKey, (id) =>
-    usePremix
+  const audio = useAudioBlob(audioKey, (id) => {
+    // The built-in demo gift has no recording of its own; it plays the
+    // bundled sample clip as a real audio file (never a synthetic voice).
+    if (usesBundledSample) {
+      return loadSampleVoice();
+    }
+    return usePremix
       ? loadGiftMix(id, { audioToken })
-      : loadGiftAudio(id, useLocal ? {} : { audioToken }),
-  );
+      : loadGiftAudio(id, useLocal ? {} : { audioToken });
+  });
 
   if (loading) {
     return (
@@ -123,10 +133,12 @@ export function GiftPage() {
     );
   }
 
-  const voiceDurationMs = (gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) + (usePremix ? 1200 : 0);
-  const voice: VoiceSource = audio.blob
+  const voiceDurationMs = (gift.voiceDurationMs ?? DEFAULT_VOICE_MS) + (usePremix ? 1200 : 0);
+  // Only the real recording is ever passed to the player; while it is loading
+  // this stays null so no dummy voice can be heard.
+  const voice: VoiceSource | null = audio.blob
     ? { kind: "blob", blob: audio.blob }
-    : { kind: "placeholder", durationSec: voiceDurationMs / 1000 };
+    : null;
 
   const handleOpen = (): void => {
     if (!useLocal) {

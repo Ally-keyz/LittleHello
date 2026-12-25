@@ -140,9 +140,7 @@ export function RecordPage() {
     melody: resolvedMelody.melody,
     melodyAudioUrl: resolvedMelody.audioUrl,
     musicEnabled: resolvedMelody.musicEnabled,
-    voice: draft.audio
-      ? { kind: "blob", blob: draft.audio.blob }
-      : { kind: "placeholder", durationSec: 11 },
+    voice: draft.audio ? { kind: "blob", blob: draft.audio.blob } : null,
     voiceVolume: draft.voiceVolume,
     musicVolume: draft.musicVolume,
     durationHintMs: draft.audio?.durationMs,

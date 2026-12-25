@@ -14,14 +14,13 @@ import {
   type ManagementData,
 } from "../lib/api.js";
 import type { VoiceSource } from "../lib/audio/giftMixEngine.js";
+import { loadSampleVoice } from "../lib/audio/sampleVoice.js";
 import { addDays } from "../lib/format.js";
 import { createDemoGift, DEMO_GIFT_ID, DEMO_MANAGE_TOKEN } from "../lib/mock/demo.js";
 import { getRepliesForGift } from "../lib/mock/store.js";
 import type { Gift } from "../lib/models.js";
 import { useAudioBlob } from "../lib/useAudioBlob.js";
 import { useGiftRealtime } from "../lib/useGiftRealtime.js";
-
-const PLACEHOLDER_VOICE_MS = 11_000;
 
 function demoGiftForManage(unlocked: boolean): Gift {
   const base = createDemoGift();
@@ -160,12 +159,22 @@ export function ManagePage() {
 
   const gift = data?.gift ?? null;
   const usePremix = API_ENABLED && Boolean(gift?.hasFinalMix);
+  // The demo gift has no stored recording of its own, so it plays the bundled
+  // sample clip. Real gifts always load their own recording/mix (never a
+  // synthetic placeholder voice).
+  const usesBundledSample = Boolean(
+    gift && gift.id === DEMO_GIFT_ID && !gift.hasStoredVoice && !usePremix,
+  );
   const audio = useAudioBlob(
-    gift && (gift.hasStoredVoice || usePremix) ? gift.id : null,
-    (id) =>
-      usePremix
+    gift && (gift.hasStoredVoice || usePremix || usesBundledSample) ? gift.id : null,
+    (id) => {
+      if (usesBundledSample) {
+        return loadSampleVoice();
+      }
+      return usePremix
         ? loadGiftMix(id, { manageToken: token })
-        : loadGiftAudio(id, { manageToken: token }),
+        : loadGiftAudio(id, { manageToken: token });
+    },
   );
 
   if (loading) {
@@ -201,13 +210,7 @@ export function ManagePage() {
     return <ManageLoading theme={gift.occasion} />;
   }
 
-  const voice: VoiceSource = audio.blob
-    ? { kind: "blob", blob: audio.blob }
-    : {
-        kind: "placeholder",
-        durationSec:
-          ((gift.voiceDurationMs ?? PLACEHOLDER_VOICE_MS) + (usePremix ? 1200 : 0)) / 1000,
-      };
+  const voice: VoiceSource | null = audio.blob ? { kind: "blob", blob: audio.blob } : null;
 
   return (
     <ManageGiftView

@@ -4,7 +4,8 @@ import type { MockGift, MockReply } from "./types.js";
 export const DEMO_GIFT_ID = "demo";
 export const DEMO_MANAGE_TOKEN = "demo";
 export const DEMO_GIFT_PIN = "1234";
-export const DEMO_VOICE_DURATION_MS = 11_000;
+/** Length of the bundled real sample voice clip used by the demo gift. */
+export const DEMO_VOICE_DURATION_MS = 5000;
 
 /** Built-in demo gift shown at /gift/demo and /manage/demo. */
 export function createDemoGift(now = new Date()): MockGift {
@@ -38,7 +39,7 @@ export function createDemoGift(now = new Date()): MockGift {
   };
 }
 
-/** Built-in replies for the demo gift. The voice note uses a placeholder tone. */
+/** Built-in replies for the demo gift; the voice reply plays the bundled sample clip. */
 export function createDemoReplies(now = new Date()): MockReply[] {
   return [
     {
@@ -64,7 +65,7 @@ export function createDemoReplies(now = new Date()): MockReply[] {
       giftId: DEMO_GIFT_ID,
       kind: "VOICE",
       createdAt: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
-      audioDurationMs: 9000,
+      audioDurationMs: 5000,
       deleteToken: "demo-token-voice",
       sample: true,
     },
