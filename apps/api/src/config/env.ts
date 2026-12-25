@@ -215,7 +215,15 @@ const DEFAULT_LOCAL_MONGODB_URI = "mongodb://127.0.0.1:27017/littlehello";
  * Error messages list variable names only — never values.
  */
 export function parseEnv(source: Record<string, string | undefined> = process.env): AppEnv {
-  const result = envSchema.safeParse(source);
+  // Hosting platforms such as Render inject PORT and route traffic to it.
+  // When PORT is present it wins over API_PORT; locally API_PORT (default
+  // 3001) is used. An empty PORT is ignored.
+  const platformPort = source.PORT?.trim();
+  const input =
+    platformPort && platformPort.length > 0
+      ? { ...source, API_PORT: platformPort }
+      : source;
+  const result = envSchema.safeParse(input);
   if (!result.success) {
     const details = result.error.issues
       .map((issue) => `  - ${issue.path.join(".") || "(root)"}: ${issue.message}`)

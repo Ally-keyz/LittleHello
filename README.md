@@ -91,7 +91,7 @@ LittleHello/
 │  │  │  ├─ scripts/purge.ts            one-off purge script (`pnpm --filter @littlehello/api purge`)
 │  │  │  ├─ app.ts                      buildApp(): helmet, CORS, rate limit, multipart, request id
 │  │  │  └─ server.ts                   entry point
-│  │  ├─ test/                          app, env, mongo URI helpers, MongoDB gift-flow (incl. no-PIN), realtime, security, email/SMTP, mix, image tests (98)
+│  │  ├─ test/                          app, env, mongo URI helpers, MongoDB gift-flow (incl. no-PIN), realtime, security, email/SMTP, mix, image tests (99)
 │  │  └─ package.json · tsconfig*.json · vitest.config.ts
 │  └─ web/                              React 19 + Vite 8 + React Router 7 + lottie-react 3
 │     ├─ Dockerfile · nginx.conf        static production image with SPA fallback
@@ -125,7 +125,8 @@ LittleHello/
 │     │  └─ App.tsx · main.tsx · vite-env.d.ts
 │     └─ index.html · package.json · vite/vitest/playwright/tsconfig
 ├─ packages/shared/                     @littlehello/shared (Zod schemas, limits, plans, melodies, reactions) — 21 tests
-├─ .dockerignore · .env.example · .env.production.example · .gitignore
+├─ .dockerignore · .env.example · .env.production.example · .gitignore · .node-version
+├─ render.yaml                           Render Blueprint: API web service + static web site (Atlas/Cloudinary) 
 ├─ docker-compose.yml                   MongoDB 8 with auth + healthcheck (optional; local MongoDB also works)
 ├─ eslint.config.js · tsconfig.base.json · pnpm-workspace.yaml
 └─ package.json · README.md
@@ -199,7 +200,7 @@ Copy `.env.example` to `.env` at the repository root for local development, and 
 | Variable | Default / example | Notes |
 |---|---|---|
 | `NODE_ENV` | `development` | `development`, `test`, `production` |
-| `API_HOST` / `API_PORT` | `127.0.0.1` / `3001` | Fastify listen address |
+| `API_HOST` / `API_PORT` | `127.0.0.1` / `3001` | Fastify listen address. Use `API_HOST=0.0.0.0` in containers/Render. **`PORT`** (injected by Render and similar hosts) overrides `API_PORT` when present, so the service binds to the platform-assigned port automatically |
 | `WEB_ORIGIN` | `http://localhost:5173` | Allowed browser origin; outside production, localhost/127.0.0.1 on any port is also allowed for dev |
 | `APP_PUBLIC_URL` | `WEB_ORIGIN` | Public origin used in emailed links |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW` | `240` / `1 minute` | Global rate limit stored in MongoDB (`rate_limits`), shared across API instances |
@@ -240,7 +241,7 @@ Copy `.env.example` to `.env` at the repository root for local development, and 
 | `pnpm build` | Builds shared → API (`tsc`) and web (`vite build`, route-level code splitting) |
 | `pnpm typecheck` | Strict TypeScript in shared, API and web |
 | `pnpm lint` | ESLint 10 flat config across the workspace |
-| `pnpm test` | Builds shared then runs all Vitest suites (**172 tests**: shared 21, API 98 against MongoDB/FFmpeg/image store incl. SMTP + no-PIN flows + production env/URI validation, web 53) |
+| `pnpm test` | Builds shared then runs all Vitest suites (**173 tests**: shared 21, API 99 against MongoDB/FFmpeg/image store incl. SMTP + no-PIN flows + production env/URI/PORT validation, web 53) |
 | `pnpm test:e2e` | Playwright (**29 tests**, 390 × 844, 360 × 800 and desktop). Boots the API on port 3001 against `littlehello_e2e` in MongoDB with `IMAGE_PROVIDER=gridfs` and `EMAIL_PROVIDER=console` plus Vite; requires MongoDB on `127.0.0.1:27017` (override with `E2E_MONGODB_URI`) and FFmpeg; never calls Cloudinary or Gmail |
 | `pnpm db:up` / `pnpm db:down` | Start/stop MongoDB 8 (with auth) via Docker Compose |
 | `pnpm --filter @littlehello/api purge` | Delete expired gifts, replies and GridFS audio immediately |
@@ -252,6 +253,34 @@ Copy `.env.example` to `.env` at the repository root for local development, and 
 
 ## Deployment
 
+### Deploy on Render (Blueprint included)
+
+[`render.yaml`](render.yaml) defines both services. Production data stays in **MongoDB Atlas**, **Cloudinary** and **Gmail SMTP** — no Render database or disk is needed.
+
+| Render service | Type | Default URL | What it does |
+|---|---|---|---|
+| `littlehello-ally-api` | Web Service — native Node runtime, `free` plan | `https://littlehello-ally-api.onrender.com` | `pnpm install --frozen-lockfile --prod=false`, builds shared + API, starts `node apps/api/dist/server.js`. Render's Node runtime includes FFmpeg and pnpm. Binds to Render's injected `PORT` on `0.0.0.0`; health check `/api/v1/ready` (Atlas ping). |
+| `littlehello-ally-web` | Static Site (global CDN) | `https://littlehello-ally-web.onrender.com` | Builds shared + Vite web with `VITE_API_BASE_URL=https://littlehello-ally-api.onrender.com`, publishes `apps/web/dist`, rewrites `/*` → `/index.html` for React Router and caches `/assets/*` immutably. |
+
+**Steps**
+
+1. **Allow Render to reach Atlas:** in Atlas → **Network Access**, allow Render's outbound IPs. Services without static outbound IPs need `0.0.0.0/0` (connections still require your database user and TLS); narrow it if your Render workspace has static outbound IPs. Use the Atlas connection string with the database name included: `mongodb+srv://<user>:<password>@<cluster>.mongodb.net/littlehello?retryWrites=true&w=majority`. Render's resolver handles `mongodb+srv` SRV records, so `MONGODB_DNS_SERVERS` is not needed there.
+2. **Apply the Blueprint:** Render Dashboard → **New → Blueprint** → select `Ally-keyz/LittleHello` (branch `main`). Render reads `render.yaml` and prompts for the `sync: false` secrets:
+   - API secrets: `MONGODB_URI`, `SMTP_USER`, `SMTP_PASS`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — copy them from your local `.env.production` / `.env`; never commit them. `APP_SECRET` is generated by Render on first sync.
+   - Public settings are already in `render.yaml`: `NODE_ENV=production`, `API_HOST=0.0.0.0`, `WEB_ORIGIN`/`APP_PUBLIC_URL` = the static site URL, SMTP host/port/from, Cloudinary folder, `VITE_API_BASE_URL` = the API URL.
+3. **First deploy:** Render builds and starts both services. Verify `https://littlehello-ally-api.onrender.com/api/v1/ready` returns `{"status":"ready",...,"mongo":"up"}` and open `https://littlehello-ally-web.onrender.com`. Atlas creates the `littlehello` database, collections, indexes and GridFS buckets lazily on first use.
+4. **Smoke test on Render:** make a gift on the site, open the link on a phone, reply, and watch the management page update live (Socket.IO connects to the API origin, allowed by `WEB_ORIGIN`). "Email me the link again" exercises SMTP (fix the Gmail App Password first — see Known limitations).
+5. **If a service name is unavailable or you add custom domains:** update the API's `WEB_ORIGIN` and `APP_PUBLIC_URL` to the web origin and the static site's `VITE_API_BASE_URL` to the API origin, then redeploy both. Vite bakes `VITE_API_BASE_URL` at build time, so a change requires a rebuild.
+
+**Render notes**
+
+- `plan: free` on the API is fine for a first publish, but free web services **spin down after 15 minutes without traffic** and cold-start on the next request (management sockets reconnect afterwards). Switch to `starter` (or higher) in `render.yaml`/dashboard for always-on production.
+- `region: virginia` pairs with an Atlas `us-east-1` cluster; change it before first apply if your cluster is in another region (a service's region cannot be changed later). Static sites are CDN-hosted and need no region.
+- The filesystem is ephemeral: gifts, audio, replies and GridFS fallback images live in Atlas, photos in Cloudinary, and FFmpeg writes only temporary files under `/tmp` during publish.
+- `.env.production` is gitignored and **not** on Render; configure production through the Blueprint/dashboard environment variables. Pushes to `main` auto-deploy.
+
+### Docker images
+
 Build images from the repository root (Docker daemon required):
 
 ```bash
@@ -259,7 +288,7 @@ docker build -f apps/api/Dockerfile -t littlehello-api .
 docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=https://api.example.com -t littlehello-web .
 ```
 
-- **API image:** builds the workspace, installs FFmpeg (`apk add ffmpeg`) and runs `node apps/api/dist/server.js` as the non-root `node` user. Provide `MONGODB_URI` (the MongoDB Atlas connection string, required in production), a strong `APP_SECRET`, `WEB_ORIGIN`, `APP_PUBLIC_URL`, email delivery (`EMAIL_PROVIDER=resend` + `RESEND_API_KEY`, or `EMAIL_PROVIDER=smtp` + `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`), and for photo memories `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` and `IMAGE_PROVIDER=cloudinary` (or `auto`). Expose port 3001 behind a TLS-terminating proxy; Socket.IO shares the same port/origin (allow WebSocket upgrade at the proxy).
+- **API image:** builds the workspace, installs FFmpeg (`apk add ffmpeg`) and runs `node apps/api/dist/server.js` as the non-root `node` user. It listens on `0.0.0.0` (`API_HOST=0.0.0.0`) on `API_PORT` (default 3001) or on the platform-injected `PORT` when present. Provide `MONGODB_URI` (the MongoDB Atlas connection string, required in production), a strong `APP_SECRET`, `WEB_ORIGIN`, `APP_PUBLIC_URL`, email delivery (`EMAIL_PROVIDER=resend` + `RESEND_API_KEY`, or `EMAIL_PROVIDER=smtp` + `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`), and for photo memories `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` and `IMAGE_PROVIDER=cloudinary` (or `auto`). Put it behind a TLS-terminating proxy; Socket.IO shares the same port/origin (allow WebSocket upgrade at the proxy).
 - **Web image:** nginx serving the Vite build with SPA fallback and immutable caching for hashed assets.
 - **Health checks:** use `GET /api/v1/health` for liveness and `GET /api/v1/ready` (MongoDB ping) for readiness. Every response carries `x-request-id`; logs are structured JSON in production.
 - **MongoDB Atlas (production):** create an Atlas cluster and a database user, then copy the connection string from Atlas → Connect → Drivers into `MONGODB_URI` (with the database name `littlehello` and `retryWrites=true&w=majority`; credentials are carried inside `MONGODB_URI` — `MONGODB_USERNAME` / `MONGODB_PASSWORD` are only the parts of that URI). Add your API host's outbound IP to Atlas **Network Access** (or `0.0.0.0/0` only if your host has no static egress IP — restrict it where possible). The database, collections, indexes and GridFS buckets are created lazily on first connection; `/api/v1/ready` reports `mongodb` status. `.env.production` is loaded when `NODE_ENV=production` (the API image sets it), and the local Compose MongoDB is **only** for development/testing — production refuses `localhost`/`127.0.0.1` URIs. If the host resolver refuses SRV queries, set `MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1` (or use the standard seed-list URI from Atlas). Keep Atlas backups enabled; the Compose file is for local development only.
@@ -334,7 +363,7 @@ The web data layer lives in `apps/web/src/lib/api.ts` as `createApiClient({ base
 ```bash
 pnpm typecheck
 pnpm lint
-pnpm test          # 172 Vitest tests: shared 21, API 98, web 53
+pnpm test          # 173 Vitest tests: shared 21, API 99, web 53
 pnpm test:e2e      # 29 Playwright tests; needs MongoDB + FFmpeg on 127.0.0.1:27017 / PATH
 ```
 
@@ -344,7 +373,7 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 
 - **API security unit tests:** PIN hash salt/pepper behaviour, PIN encryption round-trip/tamper, audio-token gift binding/expiry/tamper, magic-byte sniffing for WAV/WebM/M4A/Ogg/FLAC/MP3/AAC and rejection of text/PDF/empty input.
 - **API integration tests (real MongoDB):** publish + confirmation email contents (text + branded HTML); raw documents contain no plaintext PIN or raw management token; public response stripping; unauthenticated audio rejected while token/management access works; wrong PIN, lockout after N attempts with `Retry-After`, lock shared with replies, reset on success, other gifts unaffected; **no-PIN gift** (`requirePin:false` → `pin:null`, `pinRequired:false`, no hash/salt/ciphertext in MongoDB, `{}`/empty PIN opens without lockout, audio token works, replies without a PIN, management `pin:null` and “No PIN needed” emails); text/reaction/voice replies with reply audio privacy; management data (decrypted PIN, no delete tokens); resend email; reply deletion idempotency; gift deletion cascade; invalid metadata, non-audio MIME and disguised fake-audio uploads; expiry purge (gifts, replies, GridFS audio, idempotent); email failure does not fail publish and resend returns 502; readiness endpoint; shared MongoDB rate limiting; CORS/Helmet/request id/404.
-- **Env validation:** defaults, coercion, production requires `APP_SECRET` and a remote `MONGODB_URI` (missing or `localhost`/`127.0.0.1` URI rejected; Atlas `mongodb+srv://` and standard remote seed-list URIs accepted), optional `MONGODB_DNS_SERVERS`, `resend` requires `RESEND_API_KEY`, `smtp` requires `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` and parses `SMTP_PORT`/`SMTP_SECURE`/`SMTP_FROM`, rejects unknown email providers/invalid SMTP port/flag, bounds for token TTL / lockout / purge interval / URLs. MongoDB URI helpers cover database-name extraction from SRV/standard URIs and DNS server list parsing.
+- **Env validation:** defaults, coercion, `PORT` (injected by Render) takes precedence over `API_PORT` while an empty `PORT` is ignored, production requires `APP_SECRET` and a remote `MONGODB_URI` (missing or `localhost`/`127.0.0.1` URI rejected; Atlas `mongodb+srv://` and standard remote seed-list URIs accepted), optional `MONGODB_DNS_SERVERS`, `resend` requires `RESEND_API_KEY`, `smtp` requires `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` and parses `SMTP_PORT`/`SMTP_SECURE`/`SMTP_FROM`, rejects unknown email providers/invalid SMTP port/flag, bounds for token TTL / lockout / purge interval / URLs. MongoDB URI helpers cover database-name extraction from SRV/standard URIs and DNS server list parsing.
 - **Email providers:** Resend request shape + failure handling (text and HTML); console provider never logs the message body; SMTP provider options (Gmail STARTTLS, app-password spaces stripped, injected transport); unverified-alias retry once from `SMTP_USER` with the same display name; credentials errors are not retried as alias fallback; templates contain gift link + PIN or “No PIN needed” + management link, branded site palette, escaped HTML and the “No PIN needed” variant.
 - **FFmpeg final mix:** placeholder melody WAV synthesis (valid RIFF, audible peak, duration), melody URL allowlist (Apple https only, blocks lookalikes/localhost/http), real FFmpeg mix producing MP3 with prelude/ducking, voice-only "No melody" mix, external preview via injected fetch, non-Apple URL rejection, missing-binary failure, publish integration (`hasFinalMix`, token-gated `/mix`, GridFS cleanup on delete) and graceful raw-voice fallback when FFmpeg is unavailable.
 - **Realtime Socket.IO:** handshake rejects invalid tokens, accepts the management token, streams open count increments, text/reaction/voice reply creation (without leaking delete tokens), reply deletion and gift deletion to the matching room, and never delivers another gift's events.
@@ -359,12 +388,13 @@ The API integration tests use isolated temporary MongoDB databases (dropped afte
 |---|---|
 | `pnpm typecheck` | ✅ Pass |
 | `pnpm lint` | ✅ Pass |
-| `pnpm test` | ✅ 21 shared + 98 API + 53 web = **172 passed** (API includes real FFmpeg + Socket.IO + GridFS image tests, SMTP provider tests, no-PIN API flows and production Atlas URI/env validation) |
+| `pnpm test` | ✅ 21 shared + 99 API + 53 web = **173 passed** (API includes real FFmpeg + Socket.IO + GridFS image tests, SMTP provider tests, no-PIN API flows, production Atlas URI/env validation and Render `PORT` precedence) |
 | `pnpm test:e2e` (Chrome, API + local MongoDB + FFmpeg + GridFS images) | ✅ **29 passed** (adds the optional-PIN end-to-end flow; includes realtime management, premix playback, hanging photo tags with fog-free one-by-one fade-in, zero-scroll checks for mobile 390×844 / 360×800 / desktop 1280×800 and the 360×800 six-photo Dedication check) |
 | Gmail SMTP | ⚠️ **Blocked on credentials:** the `SMTP_USER` / `SMTP_PASS` pair in the local `.env` is rejected by Google with `535-5.7.8 Username and Password not accepted` (tested with spaces kept and stripped, STARTTLS on port 587). Provider wiring, Gmail transport options and branded HTML emails are covered by unit tests with an injected nodemailer transport; generate a fresh Gmail App Password to enable real delivery. Note `SMTP_FROM` (`noreply@littlehello.com`) is also an unverified alias for that Gmail account — the provider retries once from `SMTP_USER` with the same display name |
 | Cloudinary | ✅ Credentials from wizzo verified with signed upload + destroy smoke calls (HTTP 200, admin lookup `resources: 0`, cache-busted delivery URL `404`). Also exercised through the real API publish → Cloudinary delivery URL (200 `image/png`) → gift delete path. Automated tests never call Cloudinary (`IMAGE_PROVIDER=gridfs` / fake fetch) |
 | `pnpm build` | ✅ shared, API, web; initial JS ≈ 466 kB (151 kB gzip), no chunk-size warning (ManagePage chunk ≈ 58 kB with socket.io-client, lazy) |
 | MongoDB Atlas | ✅ Production credentials verified from this machine: admin ping OK, write/read/drop smoke DB OK, and a full API smoke with `NODE_ENV=production` loading `.env.production` (`mongodb+srv://` resolved via `MONGODB_DNS_SERVERS=8.8.8.8,1.1.1.1`) passed `/api/v1/ready`, publish with audio + photo (Atlas GridFS), wrong/right PIN open, audio/image streaming, reply, management and delete → 404. The smoke database was dropped afterwards; the cluster has only `admin` and `local` (the production `littlehello` database was not touched). Node's resolver on this machine (`127.0.0.1`) refuses SRV queries, hence the DNS override; normal production resolvers usually need none |
+| Render Blueprint | ✅ `render.yaml` passes Render's official Blueprint JSON schema and Prettier, and YAML parsing. A Render-style production run (`NODE_ENV=production`, `PORT=10000`, `API_HOST=0.0.0.0`, Atlas smoke DB) bound to port 10000, returned `ready`/`mongo:"up"`, published a no-PIN gift `201`, opened it `200` and deleted it `200`; smoke DB dropped (cluster back to `admin`/`local`). A web build with `VITE_API_BASE_URL=https://littlehello-ally-api.onrender.com` emitted that URL into the bundle. Not yet applied to a live Render account from this environment |
 | FFmpeg final mix | ✅ FFmpeg 9.1 essentials installed locally; API renders MP3 with prelude + sidechain ducking; E2E asserts recipient timer shows the full premixed duration (`0:06` for the 5 s fixture) |
 | API dist smoke | ✅ `/api/v1/health` 200, unknown gift 404 |
 | Docker Compose config | ✅ `docker compose config --quiet` valid (Docker daemon unavailable here, so containers were not started; local MongoDB service used instead) |

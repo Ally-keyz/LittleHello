@@ -18,6 +18,7 @@ describe("parseEnv", () => {
     expect(env.RATE_LIMIT_MAX).toBe(240);
     expect(env.MONGODB_URI).toBe("mongodb://127.0.0.1:27017/littlehello_test");
     expect(env.MONGODB_DNS_SERVERS).toBeUndefined();
+    expect(env).not.toHaveProperty("PORT");
     expect(env.MAX_AUDIO_BYTES).toBe(10 * 1024 * 1024);
     expect(env.APP_SECRET.length).toBeGreaterThanOrEqual(32);
     expect(env.AUDIO_TOKEN_TTL_SECONDS).toBe(7200);
@@ -39,6 +40,15 @@ describe("parseEnv", () => {
     expect(env.MAX_IMAGE_BYTES).toBe(8 * 1024 * 1024);
     expect(env.CLOUDINARY_FOLDER).toBe("littlehello/gifts");
     expect(env.CLOUDINARY_CLOUD_NAME).toBeUndefined();
+  });
+
+  it("binds to the platform PORT (e.g. Render) when present, over API_PORT", () => {
+    expect(parseEnv({ ...validEnv, PORT: "10000" }).API_PORT).toBe(10000);
+    expect(parseEnv({ ...validEnv, PORT: "10000", API_PORT: "3001" }).API_PORT).toBe(10000);
+    // An empty PORT is ignored and API_PORT is used.
+    expect(parseEnv({ ...validEnv, PORT: "", API_PORT: "3001" }).API_PORT).toBe(3001);
+    expect(parseEnv({ ...validEnv, PORT: "" }).API_PORT).toBe(3001);
+    expect(() => parseEnv({ ...validEnv, PORT: "70000" })).toThrowError("API_PORT");
   });
 
   it("uses the local MongoDB default when MONGODB_URI is omitted outside production", () => {

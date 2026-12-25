@@ -1,0 +1,111 @@
+# Render Blueprint — LittleHello
+#
+# Two services from this monorepo:
+#   1. littlehello-ally-api — Fastify API + Socket.IO + FFmpeg final mix (native Node runtime)
+#   2. littlehello-ally-web — Vite static site with SPA rewrite (global CDN)
+#
+# Production data lives in MongoDB Atlas, photos in Cloudinary and email goes
+# through Gmail SMTP — no Render databases or disks are needed.
+#
+# Apply: Render Dashboard → New → Blueprint → select Ally-keyz/LittleHello.
+# Render prompts for every `sync: false` variable below (secrets are never
+# committed). If you rename either service, update the three URLs:
+#   https://littlehello-ally-api.onrender.com
+#   https://littlehello-ally-web.onrender.com
+#
+# `region: virginia` (US East) pairs with an Atlas cluster in us-east-1.
+# Pick the Render region nearest your Atlas cluster before the first deploy —
+# a service's region cannot be changed after creation.
+
+services:
+  # ── API: https://littlehello-ally-api.onrender.com ───────────────────────
+  - type: web
+    name: littlehello-ally-api
+    runtime: node
+    plan: free # free services sleep after 15 min idle; switch to starter for always-on production
+    region: virginia
+    # `--prod=false` keeps Vite/Tailwind/TypeScript devDependencies installed even
+    # though NODE_ENV=production is set for this service.
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @littlehello/shared build && pnpm --filter @littlehello/api build
+    startCommand: node apps/api/dist/server.js
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: NODE_VERSION
+        value: 20.20.2
+      - key: NODE_ENV
+        value: production
+      # Render injects PORT (10000 by default) and routes traffic to it; the
+      # API binds to PORT on 0.0.0.0 automatically. Do not set API_PORT here.
+      - key: API_HOST
+        value: 0.0.0.0
+      # Public origin of the static site (CORS, Socket.IO and emailed links).
+      - key: WEB_ORIGIN
+        value: https://littlehello-ally-web.onrender.com
+      - key: APP_PUBLIC_URL
+        value: https://littlehello-ally-web.onrender.com
+      # Required in production; Render generates a strong secret on first sync.
+      - key: APP_SECRET
+        generateValue: true
+      # MongoDB Atlas connection string including credentials + database name:
+      # mongodb+srv://<user>:<password>@<cluster>.mongodb.net/littlehello?retryWrites=true&w=majority
+      # Atlas Network Access must allow Render's outbound IPs (0.0.0.0/0 for
+      # services without static outbound IPs).
+      - key: MONGODB_URI
+        sync: false
+      # Gmail SMTP (App Password — requires 2-Step Verification on the account).
+      # If SMTP_FROM is an unverified alias the provider retries once as SMTP_USER.
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        value: LittleHello <noreply@littlehello.com>
+      # Cloudinary photo storage.
+      - key: IMAGE_PROVIDER
+        value: cloudinary
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: CLOUDINARY_FOLDER
+        value: littlehello/gifts
+
+  # ── Web: https://littlehello-ally-web.onrender.com ───────────────────────
+  - type: web
+    name: littlehello-ally-web
+    runtime: static
+    # Static builds need TypeScript/Vite/Tailwind from devDependencies.
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @littlehello/shared build && pnpm --filter @littlehello/web build
+    staticPublishPath: apps/web/dist
+    envVars:
+      - key: NODE_VERSION
+        value: 20.20.2
+      # Baked into the Vite build — must be the API's public HTTPS origin.
+      # Rebuild/redeploy the static site after changing this value.
+      - key: VITE_API_BASE_URL
+        value: https://littlehello-ally-api.onrender.com
+    routes:
+      # React Router SPA: serve index.html for every client-side route.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
