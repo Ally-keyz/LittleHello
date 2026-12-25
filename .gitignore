@@ -6,11 +6,12 @@ node_modules/
 dist/
 *.tsbuildinfo
 
-# Environment — never commit secrets
+# Environment files — never commit secrets.
 .env
 .env.*
 !.env.example
 !.env.test.example
+!.env.production.example
 
 # Tests
 coverage/

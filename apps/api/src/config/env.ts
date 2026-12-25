@@ -34,7 +34,10 @@ const envSchema = z
         (value) => /^mongodb(\+srv)?:\/\//.test(value),
         "MONGODB_URI must start with mongodb:// or mongodb+srv://.",
       )
-      .default("mongodb://127.0.0.1:27017/littlehello"),
+      .optional(),
+    // Optional comma-separated DNS servers (IP or IP:port) used to resolve
+    // `mongodb+srv://` SRV records when the host resolver refuses them.
+    MONGODB_DNS_SERVERS: z.string().trim().min(1).optional(),
     MAX_AUDIO_BYTES: z.coerce
       .number({ error: "MAX_AUDIO_BYTES must be a number." })
       .int("MAX_AUDIO_BYTES must be a whole number.")
@@ -121,6 +124,27 @@ const envSchema = z
         message: "APP_SECRET is required in production.",
       });
     }
+    if (data.NODE_ENV === "production") {
+      if (!data.MONGODB_URI) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["MONGODB_URI"],
+          message:
+            "MONGODB_URI is required in production (use your MongoDB Atlas connection string).",
+        });
+      } else if (
+        /^mongodb(\+srv)?:\/\/([^@/]*@)?(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(
+          data.MONGODB_URI,
+        )
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["MONGODB_URI"],
+          message:
+            "MONGODB_URI must point to a remote MongoDB (e.g. MongoDB Atlas), not localhost, in production.",
+        });
+      }
+    }
     if (data.EMAIL_PROVIDER === "resend" && !data.RESEND_API_KEY) {
       ctx.addIssue({
         code: "custom",
@@ -178,10 +202,13 @@ const envSchema = z
 
 type ParsedEnv = z.infer<typeof envSchema>;
 
-export type AppEnv = Omit<ParsedEnv, "APP_SECRET" | "APP_PUBLIC_URL"> & {
+export type AppEnv = Omit<ParsedEnv, "APP_SECRET" | "APP_PUBLIC_URL" | "MONGODB_URI"> & {
   APP_SECRET: string;
   APP_PUBLIC_URL: string;
+  MONGODB_URI: string;
 };
+
+const DEFAULT_LOCAL_MONGODB_URI = "mongodb://127.0.0.1:27017/littlehello";
 
 /**
  * Validate environment variables and return a typed config object.
@@ -198,6 +225,9 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
   const data = result.data;
   return {
     ...data,
+    // Local development defaults to a local MongoDB; production requires an
+    // explicit remote URI (validated above).
+    MONGODB_URI: data.MONGODB_URI ?? DEFAULT_LOCAL_MONGODB_URI,
     APP_SECRET: data.APP_SECRET ?? DEV_APP_SECRET,
     APP_PUBLIC_URL: data.APP_PUBLIC_URL ?? data.WEB_ORIGIN,
   };

@@ -9,7 +9,7 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import { LIMITS } from "@littlehello/shared";
 import type { AppEnv } from "./config/env.js";
-import { MongoStore } from "./db/mongo.js";
+import { MongoStore, parseDnsServerList } from "./db/mongo.js";
 import { createEmailProvider, type EmailProvider } from "./lib/email.js";
 import { createImageStore, type ImageStore } from "./lib/imageStore.js";
 import { FinalMixService } from "./lib/mixService.js";
@@ -66,7 +66,9 @@ export async function buildApp({
     requestIdHeader: "x-request-id",
   });
 
-  const store = new MongoStore(env.MONGODB_URI);
+  const store = new MongoStore(env.MONGODB_URI, undefined, {
+    dnsServers: parseDnsServerList(env.MONGODB_DNS_SERVERS),
+  });
   const email = emailProvider ?? createEmailProvider(env, app.log);
   const imageStore = imageStoreOverride ?? createImageStore(env, store, app.log);
   const isAllowedOrigin: OriginValidator = (origin) =>

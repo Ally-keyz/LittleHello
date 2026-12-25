@@ -17,6 +17,7 @@ describe("parseEnv", () => {
     expect(env.APP_PUBLIC_URL).toBe("http://localhost:5173");
     expect(env.RATE_LIMIT_MAX).toBe(240);
     expect(env.MONGODB_URI).toBe("mongodb://127.0.0.1:27017/littlehello_test");
+    expect(env.MONGODB_DNS_SERVERS).toBeUndefined();
     expect(env.MAX_AUDIO_BYTES).toBe(10 * 1024 * 1024);
     expect(env.APP_SECRET.length).toBeGreaterThanOrEqual(32);
     expect(env.AUDIO_TOKEN_TTL_SECONDS).toBe(7200);
@@ -40,9 +41,9 @@ describe("parseEnv", () => {
     expect(env.CLOUDINARY_CLOUD_NAME).toBeUndefined();
   });
 
-  it("uses the local MongoDB default when MONGODB_URI is omitted", () => {
-    const env = parseEnv({});
-    expect(env.MONGODB_URI).toBe("mongodb://127.0.0.1:27017/littlehello");
+  it("uses the local MongoDB default when MONGODB_URI is omitted outside production", () => {
+    expect(parseEnv({}).MONGODB_URI).toBe("mongodb://127.0.0.1:27017/littlehello");
+    expect(parseEnv({ NODE_ENV: "test" }).MONGODB_URI).toBe("mongodb://127.0.0.1:27017/littlehello");
   });
 
   it("coerces numbers and normalises URLs", () => {
@@ -74,16 +75,75 @@ describe("parseEnv", () => {
     expect(env.EMAIL_PROVIDER).toBe("resend");
   });
 
-  it("requires APP_SECRET in production", () => {
+  it("requires APP_SECRET and a remote MONGODB_URI in production", () => {
+    const atlasUri =
+      "mongodb+srv://db_user:db_pass@cluster0.example.mongodb.net/littlehello?retryWrites=true&w=majority";
     expect(() =>
-      parseEnv({ ...validEnv, NODE_ENV: "production" }),
+      parseEnv({ ...validEnv, NODE_ENV: "production", MONGODB_URI: atlasUri }),
     ).toThrowError("APP_SECRET");
+
     const env = parseEnv({
       ...validEnv,
       NODE_ENV: "production",
       APP_SECRET: "p".repeat(48),
+      MONGODB_URI: atlasUri,
     });
     expect(env.APP_SECRET).toBe("p".repeat(48));
+    expect(env.MONGODB_URI).toBe(atlasUri);
+
+    // A standard (non-SRV) Atlas seed-list URI is also accepted.
+    const seedList =
+      "mongodb://db_user:db_pass@ac-abc-shard-00-00.example.mongodb.net:27017/littlehello?ssl=true&replicaSet=atlas-x-shard-0&authSource=admin";
+    expect(
+      parseEnv({
+        ...validEnv,
+        NODE_ENV: "production",
+        APP_SECRET: "p".repeat(48),
+        MONGODB_URI: seedList,
+      }).MONGODB_URI,
+    ).toBe(seedList);
+  });
+
+  it("rejects a missing or localhost MONGODB_URI in production", () => {
+    const production = {
+      ...validEnv,
+      NODE_ENV: "production",
+      APP_SECRET: "p".repeat(48),
+    };
+    // validEnv's localhost URI is not allowed in production.
+    expect(() => parseEnv(production)).toThrowError("MONGODB_URI");
+    expect(() => parseEnv({ ...production, MONGODB_URI: undefined })).toThrowError(
+      "MONGODB_URI is required in production",
+    );
+    expect(() =>
+      parseEnv({ ...production, MONGODB_URI: "mongodb://127.0.0.1:27017/littlehello" }),
+    ).toThrowError("MONGODB_URI must point to a remote MongoDB");
+    expect(() =>
+      parseEnv({ ...production, MONGODB_URI: "mongodb://localhost:27017/littlehello" }),
+    ).toThrowError("MONGODB_URI must point to a remote MongoDB");
+    expect(() =>
+      parseEnv({
+        ...production,
+        MONGODB_URI: "mongodb+srv://user:pass@localhost/littlehello",
+      }),
+    ).toThrowError("MONGODB_URI must point to a remote MongoDB");
+    expect(() =>
+      parseEnv({
+        ...production,
+        MONGODB_URI: "mongodb://user:pass@db.example.com:27017/littlehello",
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts optional DNS servers for mongodb+srv resolution", () => {
+    const env = parseEnv({
+      ...validEnv,
+      MONGODB_DNS_SERVERS: " 8.8.8.8, 1.1.1.1 ",
+    });
+    expect(env.MONGODB_DNS_SERVERS).toBe("8.8.8.8, 1.1.1.1");
+    expect(() => parseEnv({ ...validEnv, MONGODB_DNS_SERVERS: "   " })).toThrowError(
+      "MONGODB_DNS_SERVERS",
+    );
   });
 
   it("requires RESEND_API_KEY when the resend email provider is selected", () => {

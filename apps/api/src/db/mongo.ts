@@ -1,3 +1,4 @@
+import { setServers as setDnsServers } from "node:dns";
 import { buffer as streamToBuffer } from "node:stream/consumers";
 import { GridFSBucket, MongoClient, ObjectId, type Collection, type Db } from "mongodb";
 import type { Occasion, Plan } from "@littlehello/shared";
@@ -80,14 +81,31 @@ export interface PurgeResult {
   audioFiles: number;
 }
 
-function databaseNameFromUri(uri: string): string {
+export function databaseNameFromUri(uri: string): string {
   try {
     const parsed = new URL(uri);
+    // mongodb+srv:// URIs without a database path resolve to the default name.
     const name = parsed.pathname.replace(/^\//, "").trim();
     return name || "littlehello";
   } catch {
     return "littlehello";
   }
+}
+
+/** Comma-separated DNS servers from env (e.g. "8.8.8.8,1.1.1.1"). */
+export function parseDnsServerList(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((server) => server.trim())
+    .filter((server) => server.length > 0);
+}
+
+export interface MongoStoreOptions {
+  /**
+   * Optional DNS servers used for `mongodb+srv://` SRV/TXT lookups. Needed
+   * only when the host's default resolver refuses SRV queries.
+   */
+  dnsServers?: string[];
 }
 
 /**
@@ -103,9 +121,15 @@ export class MongoStore {
   private imageBucket: GridFSBucket | null = null;
   private connecting: Promise<Db> | null = null;
 
-  constructor(uri: string, dbName?: string) {
+  constructor(uri: string, dbName?: string, options: MongoStoreOptions = {}) {
     this.uri = uri;
     this.dbName = dbName ?? databaseNameFromUri(uri);
+    const dnsServers = options.dnsServers?.map((server) => server.trim()).filter(Boolean) ?? [];
+    if (dnsServers.length > 0) {
+      // Node's c-ares resolver (used by the MongoDB driver for SRV lookups)
+      // does not use the OS resolver; point it at working DNS servers.
+      setDnsServers(dnsServers);
+    }
   }
 
   async db(): Promise<Db> {
