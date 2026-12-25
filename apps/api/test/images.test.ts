@@ -11,6 +11,7 @@ import { sniffImageMime } from "../src/lib/imageSniff.js";
 import {
   CloudinaryImageStore,
   GridFsImageStore,
+  ResilientImageStore,
   type ImageStore,
   type ImageUploadInput,
 } from "../src/lib/imageStore.js";
@@ -155,6 +156,82 @@ describe("Cloudinary image store", () => {
       failing.uploadImage({ bytes: PNG_BYTES, mimeType: "image/png", giftId: "g1" }),
     ).rejects.toThrow("status 401");
     await expect(failing.deleteImage("littlehello/gifts/abc")).rejects.toThrow("status 401");
+  });
+});
+
+describe("Resilient image storage", () => {
+  const input: ImageUploadInput = {
+    bytes: PNG_BYTES,
+    mimeType: "image/png",
+    giftId: "gift-resilient",
+  };
+
+  it("retries the primary provider and uses it when a retry succeeds", async () => {
+    let calls = 0;
+    const primary: ImageStore = {
+      name: "primary",
+      async uploadImage() {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("connect timeout");
+        }
+        return { url: "https://res.cloudinary.com/demo/image/upload/v1/a.png", publicId: "littlehello/gifts/a" };
+      },
+      async deleteImage() {},
+    };
+    const fallback: ImageStore = {
+      name: "fallback",
+      uploadImage: vi.fn(async () => ({ url: "/api/v1/images/f", publicId: "f".repeat(24) })),
+      deleteImage: vi.fn(async () => undefined),
+    };
+    const logger = { warn: vi.fn() };
+    const resilient = new ResilientImageStore(primary, fallback, logger, 2, 1);
+
+    const uploaded = await resilient.uploadImage(input);
+    expect(uploaded.publicId).toBe("littlehello/gifts/a");
+    expect(calls).toBe(2);
+    expect(fallback.uploadImage).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    await resilient.deleteImage(uploaded.publicId);
+    expect(fallback.deleteImage).not.toHaveBeenCalled();
+  });
+
+  it("falls back to GridFS when Cloudinary stays unreachable and routes deletes by id", async () => {
+    const primary: ImageStore = {
+      name: "cloudinary",
+      uploadImage: vi.fn(async () => {
+        throw new Error("Cloudinary image upload failed (status 504): timeout");
+      }),
+      deleteImage: vi.fn(async () => undefined),
+    };
+    const fallback: ImageStore = {
+      name: "gridfs",
+      uploadImage: vi.fn(async () => ({
+        url: `/api/v1/images/${"a".repeat(24)}`,
+        publicId: "a".repeat(24),
+      })),
+      deleteImage: vi.fn(async () => undefined),
+    };
+    const logger = { warn: vi.fn() };
+    const resilient = new ResilientImageStore(primary, fallback, logger, 2, 1);
+
+    const uploaded = await resilient.uploadImage(input);
+    expect(uploaded).toEqual({
+      url: `/api/v1/images/${"a".repeat(24)}`,
+      publicId: "a".repeat(24),
+    });
+    expect(primary.uploadImage).toHaveBeenCalledTimes(2);
+    expect(fallback.uploadImage).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect((logger.warn.mock.calls[0]?.[0] as { reason?: string }).reason).toContain("timeout");
+
+    await resilient.deleteImage(uploaded.publicId);
+    expect(fallback.deleteImage).toHaveBeenCalledWith(uploaded.publicId);
+    expect(primary.deleteImage).not.toHaveBeenCalled();
+
+    await resilient.deleteImage("littlehello/gifts/cloud-asset");
+    expect(primary.deleteImage).toHaveBeenCalledWith("littlehello/gifts/cloud-asset");
   });
 });
 

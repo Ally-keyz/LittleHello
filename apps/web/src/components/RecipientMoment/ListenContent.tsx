@@ -10,7 +10,7 @@ import { ArrowRightIcon, MicIcon } from "../Icons.js";
 import { LottieConfetti } from "../LottieConfetti/LottieConfetti.js";
 import { ReplyPanel, type ReplyMode } from "../ReplyPanel/ReplyPanel.js";
 import { Wordmark } from "../Wordmark/Wordmark.js";
-import { MemoryBackdrop } from "./MemoryBackdrop.js";
+import { MemoryTags } from "./MemoryTags.js";
 
 export interface ListenContentProps {
   gift: Gift;
@@ -25,9 +25,9 @@ export interface ListenContentProps {
 }
 
 /**
- * The "listen" half of the recipient experience: gift card + player, reply
- * actions (or inert preview placeholders) and the short confetti ending after
- * the voice finishes naturally.
+ * The opened-message experience: voice card + player, optional photo memory
+ * gallery, reply actions (or inert preview placeholders) and the short
+ * confetti ending after the voice finishes naturally.
  */
 export function ListenContent({
   gift,
@@ -43,7 +43,20 @@ export function ListenContent({
   const reduceMotion = useReducedMotion() ?? false;
   const [panelMode, setPanelMode] = useState<ReplyMode | null>(null);
   const [endingVisible, setEndingVisible] = useState(false);
+  const [memoryShown, setMemoryShown] = useState(false);
   const wasEndedRef = useRef(false);
+  const memoryImages = gift.images ?? [];
+  const hasMemories = memoryImages.length > 0;
+
+  // Attached photos fade in one by one starting 2 seconds after this opened
+  // message view appears, then stay clearly visible.
+  useEffect(() => {
+    if (!hasMemories) {
+      return;
+    }
+    const timer = window.setTimeout(() => setMemoryShown(true), 2000);
+    return () => window.clearTimeout(timer);
+  }, [hasMemories, gift.id]);
 
   // A short confetti ending (≈2 s) after the voice finishes naturally.
   // Replaying resets it; pausing never triggers it; reduced motion skips it.
@@ -76,156 +89,162 @@ export function ListenContent({
     setPanelMode(nextMode);
   };
 
-  const memoryImages = gift.images ?? [];
-  const hasMemories = memoryImages.length > 0;
-  // Attached photos fade in one by one starting 3 seconds before the message
-  // ends, and stay in place as a full-screen flashback background.
-  const memoryVisible =
-    hasMemories &&
-    (mix.ended ||
-      (mix.durationMs > 0 && mix.currentTimeMs >= Math.max(0, mix.durationMs - 3000)));
+  const memoryVisible = hasMemories && memoryShown;
+
+  const header = (
+    <div className="flex min-h-7 items-center">
+      {branded ? (
+        <Wordmark link={false} />
+      ) : (
+        <span className="font-mono text-[0.625rem] font-medium uppercase leading-tight tracking-[0.11em] text-accent">
+          {occasionLabel} moment
+        </span>
+      )}
+    </div>
+  );
+
+  const heading = (
+    <Heading
+      className={cx(
+        "font-display font-bold text-ink [overflow-wrap:anywhere]",
+        embedded
+          ? "text-[1.45rem] leading-none tracking-[-0.035em] min-[900px]:text-[clamp(1.8rem,2.8vw,2.6rem)]"
+          : "text-[clamp(1.7rem,7.9vw,2.25rem)] leading-none tracking-[-0.04em] min-[900px]:text-[clamp(2.2rem,3.6vw,3.8rem)] min-[900px]:leading-[0.96]",
+      )}
+    >
+      From {gift.senderName}
+    </Heading>
+  );
+
+  const giftCard = (
+    <GiftCard
+      compact={embedded}
+      dedication={gift.dedication}
+      playing={mix.playing}
+      ended={mix.ended}
+      currentTimeMs={mix.currentTimeMs}
+      durationMs={mix.durationMs}
+      levels={mix.levels}
+      onToggle={() => void mix.toggle()}
+      error={mix.error}
+      revealDedication
+    />
+  );
+
+  const replyContent = live ? (
+    panelMode ? (
+      <ReplyPanel
+        giftId={gift.id}
+        senderName={gift.senderName}
+        plan={gift.plan}
+        recipientPin={recipientPin}
+        initialMode={panelMode}
+        onClose={closePanel}
+      />
+    ) : (
+      <div className="flex flex-col gap-2">
+        <Button
+          id="reply-voice-button"
+          fullWidth
+          leadingIcon={<MicIcon />}
+          onClick={() => openPanel("VOICE")}
+        >
+          Reply with your voice
+        </Button>
+        <Button fullWidth variant="secondary" size="md" onClick={() => openPanel("TEXT")}>
+          Write a note instead
+        </Button>
+        <Button fullWidth variant="secondary" size="md" onClick={() => openPanel("REACTION")}>
+          React with emoji
+        </Button>
+      </div>
+    )
+  ) : (
+    <div className="flex flex-col gap-2" aria-hidden="true">
+      <div className="flex flex-col gap-2">
+        <span className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-transparent bg-accent-fill px-6 text-center text-[0.9375rem] font-semibold leading-none tracking-[-0.015em] text-on-accent [&_svg]:h-5 [&_svg]:w-5 [&_svg]:shrink-0">
+          <MicIcon aria-hidden="true" />
+          Reply with your voice
+        </span>
+        <span className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-accent bg-surface px-5 text-center text-sm font-semibold leading-none tracking-[-0.015em] text-ink">
+          Write a note instead
+        </span>
+        <span className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-accent bg-surface px-5 text-center text-sm font-semibold leading-none tracking-[-0.015em] text-ink">
+          React with emoji
+        </span>
+      </div>
+    </div>
+  );
+
+  const makeOneLink = (
+    <Link
+      to="/"
+      className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3.5 text-[0.8125rem] font-semibold text-ink no-underline transition-colors hover:bg-accent-soft hover:text-accent-strong [&_svg]:h-4 [&_svg]:w-4 [&_svg]:text-accent"
+      onClick={onMakeOne}
+    >
+      Make one for someone
+      <ArrowRightIcon aria-hidden="true" />
+    </Link>
+  );
+
+  const contentClassName = cx(
+    "mx-auto flex w-full flex-1 flex-col",
+    embedded
+      ? "max-w-none gap-2 px-3.5 py-3 md:gap-3 md:px-5 md:py-5"
+      : "max-w-[480px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16",
+  );
 
   return (
     <>
       {endingVisible && !reduceMotion ? <LottieConfetti contained={embedded} /> : null}
-      <div className="relative isolate flex w-full flex-1 flex-col">
-        {hasMemories ? (
-          <MemoryBackdrop images={memoryImages} visible={memoryVisible} reduceMotion={reduceMotion} />
-        ) : null}
-        <div
-          className={cx(
-            "relative z-10 mx-auto flex w-full flex-1 flex-col",
-            embedded
-              ? "max-w-none gap-2 px-3.5 py-3 md:gap-3 md:px-5 md:py-5"
-              : hasMemories
-                ? "max-w-[320px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16"
-                : "max-w-[480px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16",
-          )}
-        >
-        <div className="flex min-h-7 items-center">
-          {branded ? (
-            <Wordmark link={false} />
-          ) : (
-            <span className="font-mono text-[0.625rem] font-medium uppercase leading-tight tracking-[0.11em] text-accent">
-              {occasionLabel} moment
-            </span>
-          )}
-        </div>
+      <div className="relative flex w-full flex-1 flex-col">
+        <div className={contentClassName}>
+          {header}
 
-        <div className="flex flex-col gap-3 md:gap-4 min-[900px]:grid min-[900px]:grid-cols-[minmax(0,1.12fr)_minmax(320px,0.88fr)] min-[900px]:items-start min-[900px]:gap-8">
-          <div
-            className={cx(
-              "flex min-w-0 flex-col gap-3 md:gap-3.5",
-              panelMode && "hidden min-[900px]:flex",
-            )}
-          >
-            <Heading
+          {/* Voice left, replies right on large screens; photo tags hang
+              directly off the bottom of the voice note so everything fits on
+              one screen on mobile and desktop with no scrolling. */}
+          <div className="flex flex-col gap-3 md:gap-4 min-[900px]:grid min-[900px]:grid-cols-[minmax(0,1.12fr)_minmax(320px,0.88fr)] min-[900px]:items-start min-[900px]:gap-8">
+            <div
               className={cx(
-                "font-display font-bold text-ink [overflow-wrap:anywhere]",
-                embedded
-                  ? "text-[1.45rem] leading-none tracking-[-0.035em] min-[900px]:text-[clamp(1.8rem,2.8vw,2.6rem)]"
-                  : "text-[clamp(1.7rem,7.9vw,2.25rem)] leading-none tracking-[-0.04em] min-[900px]:text-[clamp(2.2rem,3.6vw,3.8rem)] min-[900px]:leading-[0.96]",
+                "flex min-w-0 flex-col gap-3 md:gap-3.5",
+                panelMode && "hidden min-[900px]:flex",
               )}
             >
-              From {gift.senderName}
-            </Heading>
-            <GiftCard
-              compact={embedded}
-              dedication={gift.dedication}
-              playing={mix.playing}
-              ended={mix.ended}
-              currentTimeMs={mix.currentTimeMs}
-              durationMs={mix.durationMs}
-              levels={mix.levels}
-              onToggle={() => void mix.toggle()}
-              error={mix.error}
-              revealDedication
-            />
-          </div>
-
-          <aside
-            className={cx(
-              "flex flex-col gap-2.5 min-[900px]:self-start",
-              embedded
-                ? "min-[900px]:pt-[clamp(28px,2.6vw,44px)]"
-                : "min-[900px]:pt-[clamp(44px,4.4vw,72px)]",
-            )}
-            aria-label="Reply to the sender"
-          >
-            {live ? (
-              panelMode ? (
-                <ReplyPanel
-                  giftId={gift.id}
-                  senderName={gift.senderName}
-                  plan={gift.plan}
-                  recipientPin={recipientPin}
-                  initialMode={panelMode}
-                  onClose={closePanel}
+              {heading}
+              {giftCard}
+              {hasMemories ? (
+                <MemoryTags
+                  images={memoryImages}
+                  visible={memoryVisible}
+                  reduceMotion={reduceMotion}
                 />
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <Button
-                    id="reply-voice-button"
-                    fullWidth
-                    leadingIcon={<MicIcon />}
-                    onClick={() => openPanel("VOICE")}
-                  >
-                    Reply with your voice
-                  </Button>
-                  <Button
-                    fullWidth
-                    variant="secondary"
-                    size="md"
-                    onClick={() => openPanel("TEXT")}
-                  >
-                    Write a note instead
-                  </Button>
-                  <Button
-                    fullWidth
-                    variant="secondary"
-                    size="md"
-                    onClick={() => openPanel("REACTION")}
-                  >
-                    React with emoji
-                  </Button>
-                </div>
-              )
-            ) : (
-              <div className="flex flex-col gap-2" aria-hidden="true">
-                <div className="flex flex-col gap-2">
-                  <span className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-transparent bg-accent-fill px-6 text-center text-[0.9375rem] font-semibold leading-none tracking-[-0.015em] text-on-accent [&_svg]:h-5 [&_svg]:w-5 [&_svg]:shrink-0">
-                    <MicIcon aria-hidden="true" />
-                    Reply with your voice
-                  </span>
-                  <span className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-accent bg-surface px-5 text-center text-sm font-semibold leading-none tracking-[-0.015em] text-ink">
-                    Write a note instead
-                  </span>
-                  <span className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-accent bg-surface px-5 text-center text-sm font-semibold leading-none tracking-[-0.015em] text-ink">
-                    React with emoji
-                  </span>
-                </div>
-              </div>
-            )}
-          </aside>
-        </div>
+              ) : null}
+            </div>
 
-        {live ? (
-          <div
-            className={cx(
-              "mt-auto flex justify-center pt-1 min-[900px]:mt-0 min-[900px]:justify-start min-[900px]:pt-0",
-              panelMode && "hidden min-[900px]:flex",
-            )}
-          >
-            <Link
-              to="/"
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3.5 text-[0.8125rem] font-semibold text-ink no-underline transition-colors hover:bg-accent-soft hover:text-accent-strong [&_svg]:h-4 [&_svg]:w-4 [&_svg]:text-accent"
-              onClick={onMakeOne}
+            <aside
+              className={cx(
+                "flex flex-col gap-2.5 min-[900px]:self-start",
+                embedded
+                  ? "min-[900px]:pt-[clamp(28px,2.6vw,44px)]"
+                  : "min-[900px]:pt-[clamp(44px,4.4vw,72px)]",
+              )}
+              aria-label="Reply to the sender"
             >
-              Make one for someone
-              <ArrowRightIcon aria-hidden="true" />
-            </Link>
+              {replyContent}
+            </aside>
           </div>
-        ) : null}
+
+          {live ? (
+            <div
+              className={cx(
+                "mt-auto flex justify-center pt-1 min-[900px]:mt-0 min-[900px]:justify-start min-[900px]:pt-0",
+                panelMode && "hidden min-[900px]:flex",
+              )}
+            >
+              {makeOneLink}
+            </div>
+          ) : null}
         </div>
       </div>
     </>

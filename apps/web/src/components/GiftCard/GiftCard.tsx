@@ -177,7 +177,7 @@ export function GiftCard({
   return (
     <article
       className={cx(
-        "relative flex flex-col rounded-xl border border-border bg-surface",
+        "relative z-10 flex flex-col rounded-xl border border-border bg-surface",
         compact ? "gap-1.5 p-2 md:gap-2.5 md:p-4" : "gap-2.5 p-3.5 md:gap-3.5 md:p-5",
         className,
       )}

@@ -78,10 +78,19 @@ export class CloudinaryImageStore implements ImageStore {
     const response = await this.fetchImpl(this.uploadUrl, {
       method: "POST",
       body: form,
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(25_000),
     });
     if (!response.ok) {
-      throw new Error(`Cloudinary image upload failed (status ${response.status}).`);
+      let detail = "";
+      try {
+        const body = (await response.json()) as { error?: { message?: unknown } };
+        if (typeof body.error?.message === "string") {
+          detail = `: ${body.error.message}`;
+        }
+      } catch {
+        // non-JSON error body
+      }
+      throw new Error(`Cloudinary image upload failed (status ${response.status})${detail}.`);
     }
     const data = (await response.json()) as { secure_url?: unknown; public_id?: unknown };
     if (typeof data.secure_url !== "string" || typeof data.public_id !== "string") {
@@ -105,7 +114,16 @@ export class CloudinaryImageStore implements ImageStore {
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
-      throw new Error(`Cloudinary image delete failed (status ${response.status}).`);
+      let detail = "";
+      try {
+        const body = (await response.json()) as { error?: { message?: unknown } };
+        if (typeof body.error?.message === "string") {
+          detail = `: ${body.error.message}`;
+        }
+      } catch {
+        // non-JSON error body
+      }
+      throw new Error(`Cloudinary image delete failed (status ${response.status})${detail}.`);
     }
   }
 }
@@ -125,6 +143,60 @@ export class GridFsImageStore implements ImageStore {
       return;
     }
     await this.store.deleteImage(new ObjectId(publicId));
+  }
+}
+
+const GRIDFS_PUBLIC_ID = /^[0-9a-f]{24}$/;
+
+/**
+ * Keeps Cloudinary as the primary image store while surviving its frequent
+ * network hiccups: failed uploads are retried, then stored in MongoDB GridFS
+ * so publishing a gift never fails just because the Cloudinary API is
+ * unreachable. Deletion routes by id shape (GridFS ObjectId vs Cloudinary
+ * public id).
+ */
+export class ResilientImageStore implements ImageStore {
+  readonly name: string;
+
+  constructor(
+    private readonly primary: ImageStore,
+    private readonly fallback: ImageStore,
+    private readonly logger: Pick<FastifyBaseLogger, "warn">,
+    private readonly attempts = 2,
+    private readonly retryDelayMs = 350,
+  ) {
+    this.name = `${primary.name}+${fallback.name}-fallback`;
+  }
+
+  async uploadImage(input: ImageUploadInput): Promise<StoredImage> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= this.attempts; attempt += 1) {
+      try {
+        return await this.primary.uploadImage(input);
+      } catch (error) {
+        lastError = error;
+        if (attempt < this.attempts) {
+          await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs * attempt));
+        }
+      }
+    }
+    this.logger.warn(
+      {
+        err: lastError,
+        reason: lastError instanceof Error ? lastError.message : String(lastError),
+        giftId: input.giftId,
+      },
+      "Primary image storage unavailable; storing this photo in MongoDB GridFS instead",
+    );
+    return this.fallback.uploadImage(input);
+  }
+
+  async deleteImage(publicId: string): Promise<void> {
+    if (GRIDFS_PUBLIC_ID.test(publicId)) {
+      await this.fallback.deleteImage(publicId);
+      return;
+    }
+    await this.primary.deleteImage(publicId);
   }
 }
 
@@ -153,12 +225,16 @@ export function createImageStore(
     return new GridFsImageStore(store);
   }
   if (hasCloudinary) {
-    return new CloudinaryImageStore({
-      cloudName: env.CLOUDINARY_CLOUD_NAME!,
-      apiKey: env.CLOUDINARY_API_KEY!,
-      apiSecret: env.CLOUDINARY_API_SECRET!,
-      folder: env.CLOUDINARY_FOLDER,
-    });
+    return new ResilientImageStore(
+      new CloudinaryImageStore({
+        cloudName: env.CLOUDINARY_CLOUD_NAME!,
+        apiKey: env.CLOUDINARY_API_KEY!,
+        apiSecret: env.CLOUDINARY_API_SECRET!,
+        folder: env.CLOUDINARY_FOLDER,
+      }),
+      new GridFsImageStore(store),
+      logger,
+    );
   }
   if (env.IMAGE_PROVIDER === "cloudinary") {
     throw new Error("Cloudinary image storage is selected but credentials are missing.");
