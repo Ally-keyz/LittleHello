@@ -1,0 +1,47 @@
+name: Keep API awake
+
+# Render's free web services spin down after 15 minutes without inbound
+# traffic. GitHub Actions' shortest cron interval is 5 minutes; each run wakes
+# the API if it was sleeping and resets Render's idle timer.
+#
+# Scheduled workflows are best-effort (runs can be delayed) and GitHub disables
+# them after 60 days without repository activity. For guaranteed uptime add a
+# free uptime monitor on the same URL or move the API to a paid always-on plan.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-alive-api
+  cancel-in-progress: false
+
+env:
+  # Update this if the Render API service is renamed or gets a custom domain.
+  API_HEALTH_URL: https://littlehello-ally-api.onrender.com/api/v1/health
+
+jobs:
+  ping:
+    name: Ping production API health
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Wake API and check /api/v1/health
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "Attempt ${attempt} at $(date -u +%FT%TZ)"
+            if curl --silent --show-error --fail --location --max-time 90 \
+              --write-out $'\nHTTP %{http_code} in %{time_total}s\n' "$API_HEALTH_URL"; then
+              exit 0
+            fi
+            echo "Attempt ${attempt} failed; retrying in 10s..." >&2
+            sleep 10
+          done
+          echo "API health check failed after 3 attempts" >&2
+          exit 1

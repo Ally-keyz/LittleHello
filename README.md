@@ -68,6 +68,7 @@ The built-in demo gift, demo management page and the sender **preview** step are
 ```text
 LittleHello/
 ├─ .github/workflows/ci.yml             CI: typecheck, lint, tests, build + Playwright E2E with MongoDB
+├─ .github/workflows/keep-alive.yml     Scheduled ping every 5 min to keep the Render free API awake
 ├─ apps/
 │  ├─ api/                              Fastify 5 + official MongoDB driver + GridFS
 │  │  ├─ Dockerfile                     production API image
@@ -274,7 +275,7 @@ Copy `.env.example` to `.env` at the repository root for local development, and 
 
 **Render notes**
 
-- `plan: free` on the API is fine for a first publish, but free web services **spin down after 15 minutes without traffic** and cold-start on the next request (management sockets reconnect afterwards). Switch to `starter` (or higher) in `render.yaml`/dashboard for always-on production.
+- `plan: free` on the API is fine for a first publish, but free web services **spin down after 15 minutes without traffic** and cold-start on the next request (management sockets reconnect afterwards). To keep it awake, `.github/workflows/keep-alive.yml` curls `https://littlehello-ally-api.onrender.com/api/v1/health` **every 5 minutes** (GitHub Actions' minimum cron interval; 15-second pings are unnecessary because sleep is triggered by 15 *minutes* idle). GitHub schedules are best-effort and are disabled after 60 days without repository activity, so for guaranteed 24/7 uptime add a free uptime monitor (UptimeRobot, cron-job.org, etc.) on the same URL every 5–10 minutes and/or switch the API to `starter` (or higher) in `render.yaml`/dashboard for always-on production. If you rename the API service or use a custom domain, update `API_HEALTH_URL` in the workflow.
 - `region: virginia` pairs with an Atlas `us-east-1` cluster; change it before first apply if your cluster is in another region (a service's region cannot be changed later). Static sites are CDN-hosted and need no region.
 - The filesystem is ephemeral: gifts, audio, replies and GridFS fallback images live in Atlas, photos in Cloudinary, and FFmpeg writes only temporary files under `/tmp` during publish.
 - `.env.production` is gitignored and **not** on Render; configure production through the Blueprint/dashboard environment variables. Pushes to `main` auto-deploy.
