@@ -27,6 +27,8 @@ export interface GiftDraft {
   voiceVolume: number;
   plan: Plan;
   senderEmail: string;
+  /** Require the 4-digit gift PIN before opening (defaults to on). */
+  requirePin: boolean;
   /** Non-serialisable audio asset. Kept in memory only. */
   audio: RecordedAudio | null;
   /** Optional non-serialisable gift photos (up to LIMITS.giftImagesMax). Kept in memory only. */

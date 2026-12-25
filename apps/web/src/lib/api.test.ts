@@ -98,6 +98,7 @@ describe("API client", () => {
 
     expect(gift.id).toBe(giftJson.id);
     expect(gift.pin).toBe("4821");
+    expect(gift.pinRequired).toBe(true);
     expect(gift.managementToken).toBe("manage-token-value");
     expect(gift.emailSent).toBe(true);
     expect(gift.melodyExternal).toBeNull();
@@ -112,6 +113,7 @@ describe("API client", () => {
       recipientName: "Amina",
       senderEmail: "sam@example.com",
       melodySlug: "placeholder-birthday-1",
+      requirePin: true,
     });
     const audio = form.get("audio");
     expect(audio).toBeInstanceOf(File);
@@ -121,6 +123,43 @@ describe("API client", () => {
     expect(image).toBeInstanceOf(File);
     expect((image as File).name).toBe("photo.png");
     expect((image as File).type).toBe("image/png");
+  });
+
+  it("sends requirePin:false, maps a no-PIN gift and opens it with an empty PIN", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/open")) {
+        return jsonResponse({ ok: true, openCount: 1, audioToken: "tok-no-pin" });
+      }
+      if (init?.method === "POST") {
+        return jsonResponse({ ...giftJson, pin: null, pinRequired: false }, 201);
+      }
+      return jsonResponse({
+        ...giftJson,
+        pin: undefined,
+        pinRequired: false,
+        managementToken: undefined,
+      });
+    });
+    const client = createApiClient({ baseUrl: BASE, apiEnabled: true, fetchImpl });
+
+    const gift = await client.publishGift(publishInput({ requirePin: false, audio: null }));
+    expect(gift.pin).toBe("");
+    expect(gift.pinRequired).toBe(false);
+    const publishCall = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const metadata = JSON.parse(String((publishCall[1].body as FormData).get("metadata")));
+    expect(metadata.requirePin).toBe(false);
+
+    const loaded = await client.loadGiftForRecipient(gift.id);
+    expect(loaded?.pin).toBe("");
+    expect(loaded?.pinRequired).toBe(false);
+
+    expect(await client.verifyGiftPin(gift.id, "")).toEqual({
+      ok: true,
+      audioToken: "tok-no-pin",
+    });
+    const openCall = fetchImpl.mock.calls.find(([url]) => String(url).endsWith("/open"));
+    expect(JSON.parse(String(openCall?.[1]?.body))).toEqual({ pin: "" });
   });
 
   it("surfaces API error messages when publishing fails", async () => {
@@ -314,6 +353,26 @@ describe("API client", () => {
     expect(await client.verifyGiftPin(gift.id, "0000")).toEqual({ ok: false });
     expect(await client.verifyGiftPin(gift.id, gift.pin)).toEqual({ ok: true, audioToken: null });
     expect(fetchImpl).not.toHaveBeenCalled();
+    resetMockStoreForTests();
+  });
+
+  it("creates and opens a local no-PIN gift without a PIN", async () => {
+    resetMockStoreForTests();
+    const fetchImpl = vi.fn();
+    const client = createApiClient({ baseUrl: BASE, apiEnabled: false, fetchImpl });
+
+    const gift = await client.publishGift(
+      publishInput({ requirePin: false, audio: null, images: [] }),
+    );
+    expect(gift.pin).toBe("");
+    expect(gift.pinRequired).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    // No PIN needed: an empty PIN opens it and counts the open.
+    expect(await client.verifyGiftPin(gift.id, "")).toEqual({ ok: true, audioToken: null });
+    const management = await client.loadManagement(gift.managementToken);
+    expect(management?.gift.pin).toBe("");
+    expect(management?.gift.openCount).toBe(1);
     resetMockStoreForTests();
   });
 });

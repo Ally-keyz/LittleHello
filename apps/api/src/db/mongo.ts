@@ -30,11 +30,13 @@ export interface GiftDoc {
   melodyExternal: ExternalMelodyDoc | null;
   musicVolume: number;
   voiceVolume: number;
-  /** Peppered HMAC hash of the PIN — never the plaintext PIN. */
-  pinHash: string;
-  pinSalt: string;
-  /** AES-256-GCM encrypted PIN so the sender can re-read it on the management page. */
-  pinEncrypted: string;
+  /** False when the sender chose not to require a PIN; legacy docs omit it (= required). */
+  pinRequired: boolean;
+  /** Peppered HMAC hash of the PIN — null when no PIN is required. */
+  pinHash: string | null;
+  pinSalt: string | null;
+  /** AES-256-GCM encrypted PIN so the sender can re-read it on the management page; null when no PIN. */
+  pinEncrypted: string | null;
   pinFailedAttempts: number;
   pinLockedUntil: Date | null;
   managementTokenHash: string;

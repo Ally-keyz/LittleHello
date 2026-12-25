@@ -20,6 +20,7 @@ export function createEmptyDraft(): GiftDraft {
     voiceVolume: 1,
     plan: "FREE",
     senderEmail: "",
+    requirePin: true,
     audio: null,
     images: [],
   };
@@ -79,6 +80,8 @@ export function loadPersistedDraft(): GiftDraft {
       voiceVolume: safeVolume(data.voiceVolume, empty.voiceVolume),
       plan: data.plan === "FULL_MOMENT" ? "FULL_MOMENT" : "FREE",
       senderEmail: safeString(data.senderEmail, LIMITS.emailMax),
+      // Drafts saved before the optional-PIN toggle keep the PIN required.
+      requirePin: data.requirePin !== false,
       audio: null,
       images: [],
     };

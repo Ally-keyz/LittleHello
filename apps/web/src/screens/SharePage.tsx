@@ -114,6 +114,7 @@ export function SharePage() {
         musicVolume: draft.musicVolume,
         voiceVolume: draft.voiceVolume,
         voiceDurationMs: audio?.durationMs ?? 11_000,
+        requirePin: draft.requirePin,
         audio,
         images: draft.images,
       });
@@ -134,7 +135,10 @@ export function SharePage() {
       return;
     }
     const link = `${window.location.origin}/gift/${published.id}`;
-    const shareText = `I made a little something for you: ${link}\nPIN: ${published.pin}`;
+    const shareText =
+      published.pin.length > 0
+        ? `I made a little something for you: ${link}\nPIN: ${published.pin}`
+        : `I made a little something for you: ${link}`;
     const ok = await copyToClipboard(shareText, linkInputRef.current);
     if (!ok) {
       setCopyError("We couldn’t copy automatically. Select the link above and copy it.");
@@ -150,7 +154,10 @@ export function SharePage() {
 
   if (published) {
     const giftLink = `${window.location.origin}/gift/${published.id}`;
-    const whatsappText = `I made a little something for you: ${giftLink}\nPIN: ${published.pin}`;
+    const hasPin = published.pin.length > 0;
+    const whatsappText = hasPin
+      ? `I made a little something for you: ${giftLink}\nPIN: ${published.pin}`
+      : `I made a little something for you: ${giftLink}`;
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
     const planLabel =
       published.plan === "FULL_MOMENT" ? `${PLAN_NAMES.FULL_MOMENT} · ${fullPrice}` : PLAN_NAMES.FREE;
@@ -168,7 +175,13 @@ export function SharePage() {
               leadingIcon={copied ? <CheckIcon /> : <CopyIcon />}
               onClick={() => void handleCopy()}
             >
-              {copied ? "Copied link & PIN" : "Copy link & PIN"}
+              {hasPin
+                ? copied
+                  ? "Copied link & PIN"
+                  : "Copy link & PIN"
+                : copied
+                  ? "Copied link"
+                  : "Copy link"}
             </Button>
             <Button
               variant="secondary"
@@ -182,7 +195,11 @@ export function SharePage() {
               Share on WhatsApp
             </Button>
             <span className="sr-only" role="status" aria-live="polite">
-              {copied ? "Gift link and PIN copied to clipboard" : ""}
+              {copied
+                ? hasPin
+                  ? "Gift link and PIN copied to clipboard"
+                  : "Gift link copied to clipboard"
+                : ""}
             </span>
             {copyError ? (
               <p className={ERROR_CLASS} role="alert">
@@ -202,7 +219,9 @@ export function SharePage() {
               Your gift is ready to share.
             </h1>
             <p className="max-w-[34em] text-[0.8125rem] leading-snug text-ink-muted md:text-sm">
-              Send them the link and PIN. It opens once they enter it, and you’ll see when they do.
+              {hasPin
+                ? "Send them the link and PIN. It opens once they enter it, and you’ll see when they do."
+                : "Send them the link. It opens as soon as they tap, and you’ll see when they do."}
             </p>
           </div>
 
@@ -237,27 +256,48 @@ export function SharePage() {
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-border-strong bg-surface-raised px-3 py-1.5 md:py-2">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-mono text-[0.5625rem] font-medium uppercase leading-none tracking-[0.1em] text-ink-muted">
-                  PIN to open
-                </span>
-                <span
-                  className="font-mono text-[1.1rem] font-semibold leading-none tracking-[0.32em] text-ink"
-                  data-gift-pin={published.pin}
-                  aria-label={`Gift PIN ${published.pin}`}
-                >
-                  {published.pin}
+            {hasPin ? (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border-strong bg-surface-raised px-3 py-1.5 md:py-2">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-mono text-[0.5625rem] font-medium uppercase leading-none tracking-[0.1em] text-ink-muted">
+                    PIN to open
+                  </span>
+                  <span
+                    className="font-mono text-[1.1rem] font-semibold leading-none tracking-[0.32em] text-ink"
+                    data-gift-pin={published.pin}
+                    aria-label={`Gift PIN ${published.pin}`}
+                  >
+                    {published.pin}
+                  </span>
+                </div>
+                <span className="max-w-[11em] text-right text-[0.65rem] leading-snug text-ink-muted">
+                  Share the link and this PIN together.
                 </span>
               </div>
-              <span className="max-w-[11em] text-right text-[0.65rem] leading-snug text-ink-muted">
-                Share the link and this PIN together.
-              </span>
-            </div>
+            ) : (
+              <div
+                className="flex items-center justify-between gap-3 rounded-xl border border-border-strong bg-surface-raised px-3 py-1.5 md:py-2"
+                data-no-pin="true"
+              >
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-mono text-[0.5625rem] font-medium uppercase leading-none tracking-[0.1em] text-ink-muted">
+                    PIN to open
+                  </span>
+                  <span className="font-mono text-[1.05rem] font-semibold leading-none tracking-[-0.01em] text-ink">
+                    No PIN needed
+                  </span>
+                </div>
+                <span className="max-w-[11em] text-right text-[0.65rem] leading-snug text-ink-muted">
+                  Anyone with the link can open it.
+                </span>
+              </div>
+            )}
 
             <p className="text-[0.75rem] leading-snug text-ink-muted">
               {planLabel} · kept for {storageDaysForPlan(published.plan) === 365 ? "1 year" : "30 days"}.
-              Anyone with the link and PIN can open it, so share both only with {names.recipientName}.
+              {hasPin
+                ? ` Anyone with the link and PIN can open it, so share both only with ${names.recipientName}.`
+                : ` Anyone with the link can open it, so share it only with ${names.recipientName}.`}
             </p>
 
             <div className="flex flex-col gap-2">
@@ -282,8 +322,10 @@ export function SharePage() {
             </span>
             <span className="text-[0.75rem] leading-snug text-ink-muted [overflow-wrap:anywhere]">
               {published.emailSent
-                ? `We emailed this private link and the PIN to ${published.senderEmail}. Keep this page too — use it to check opens, read replies and delete the gift.`
-                : `Keep this private link somewhere safe — you can also email it to yourself from the management page. Use it to check opens, read replies and delete the gift.`}
+                ? hasPin
+                  ? `We emailed this private link and the PIN to ${published.senderEmail}. Keep this page too — use it to check opens, read replies and delete the gift.`
+                  : `We emailed this private link and the gift link to ${published.senderEmail}. Keep this page too — use it to check opens, read replies and delete the gift.`
+                : "Keep this private link somewhere safe — you can also email it to yourself from the management page. Use it to check opens, read replies and delete the gift."}
             </span>
             <Button
               to={`/manage/${published.managementToken}`}
@@ -299,7 +341,9 @@ export function SharePage() {
           <p className="text-center text-[0.65rem] leading-snug text-ink-muted lg:col-span-2 lg:text-left">
             Preview build — no payment was taken.
             {published.emailSent
-              ? " A copy of the gift link, PIN and management link was emailed to you."
+              ? hasPin
+                ? " A copy of the gift link, PIN and management link was emailed to you."
+                : " A copy of the gift link and management link was emailed to you."
               : ""}
           </p>
         </div>

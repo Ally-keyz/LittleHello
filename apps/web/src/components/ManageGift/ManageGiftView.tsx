@@ -200,7 +200,7 @@ export function ManageGiftView({
               {gift.plan === "FULL_MOMENT" ? PLAN_NAMES.FULL_MOMENT : "Free plan"}
             </span>
             <span className="inline-flex items-center whitespace-nowrap rounded-xl border border-border bg-surface px-2.5 py-1 font-mono text-[0.5625rem] font-medium leading-none text-ink md:text-[0.625rem]">
-              PIN {gift.pin}
+              {gift.pin ? `PIN ${gift.pin}` : "No PIN"}
             </span>
             <span className="text-[0.7rem] leading-snug text-ink-muted md:text-[0.75rem]">
               Kept until {formatDate(gift.expiresAt)}

@@ -124,18 +124,25 @@ describe("Gift API with MongoDB", () => {
     expect((created.managementToken as string).length).toBeGreaterThanOrEqual(40);
     expect(created.recipientName).toBe("Amina");
     expect(created.plan).toBe("FREE");
+    expect(created.pinRequired).toBe(true);
     expect(created.emailSent).toBe(true);
 
     const id = created.id;
     const pin = created.pin;
     const managementToken = created.managementToken;
 
-    // Confirmation email carries the gift link, PIN and private management link.
+    // Confirmation email carries the gift link, PIN and private management link,
+    // plus a branded HTML version in the site palette.
     const email = emails.messages.at(-1);
     expect(email?.to).toBe("sam@example.com");
     expect(email?.text).toContain(`https://littlehello.example/gift/${id}`);
     expect(email?.text).toContain(`PIN: ${pin}`);
     expect(email?.text).toContain(`https://littlehello.example/manage/${managementToken}`);
+    expect(email?.html).toContain("<!doctype html>");
+    expect(email?.html).toContain("#f25a1c");
+    expect(email?.html).toContain("PIN to open");
+    expect(email?.html).toContain(pin);
+    expect(email?.html).toContain(`https://littlehello.example/manage/${managementToken}`);
 
     // MongoDB must not contain a plaintext `pin` field or raw management token.
     const rawGift = await mongo.db(dbName).collection("gifts").findOne({ _id: id as never });
@@ -150,6 +157,7 @@ describe("Gift API with MongoDB", () => {
     expect(publicGiftResponse.status).toBe(200);
     const publicGift = (await publicGiftResponse.json()) as Record<string, unknown>;
     expect(publicGift.recipientName).toBe("Amina");
+    expect(publicGift.pinRequired).toBe(true);
     expect(publicGift.pin).toBeUndefined();
     expect(publicGift.pinHash).toBeUndefined();
     expect(publicGift.pinEncrypted).toBeUndefined();
@@ -243,6 +251,7 @@ describe("Gift API with MongoDB", () => {
       replies: Array<Record<string, unknown>>;
     };
     expect(management.gift.pin).toBe(pin);
+    expect(management.gift.pinRequired).toBe(true);
     expect(management.gift.pinHash).toBeUndefined();
     expect(management.gift.openCount).toBe(1);
     expect(management.gift.firstOpenedAt).toBeTruthy();
@@ -284,6 +293,112 @@ describe("Gift API with MongoDB", () => {
     expect((await fetch(`${baseUrl}/api/v1/gifts/${id}`)).status).toBe(404);
     expect((await fetch(`${baseUrl}/api/v1/gifts/${id}/audio?token=${opened.audioToken}`)).status).toBe(404);
     expect((await fetch(`${baseUrl}/api/v1/manage/${managementToken}`)).status).toBe(404);
+  });
+
+  it("publishes a no-PIN gift that opens from the link alone and accepts replies without a PIN", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/gifts`, {
+      method: "POST",
+      body: giftForm({ requirePin: false }),
+    });
+    expect(response.status).toBe(201);
+    const created = (await response.json()) as Record<string, unknown>;
+    const id = created.id as string;
+    const managementToken = created.managementToken as string;
+    expect(created.pin).toBeNull();
+    expect(created.pinRequired).toBe(false);
+    expect(created.emailSent).toBe(true);
+
+    // Email is branded, carries the management link and says no PIN is needed.
+    const createdEmail = emails.messages.at(-1);
+    expect(createdEmail?.text).toContain(`https://littlehello.example/gift/${id}`);
+    expect(createdEmail?.text).toContain("No PIN needed");
+    expect(createdEmail?.text).not.toContain("PIN:");
+    expect(createdEmail?.html).toContain("#f25a1c");
+    expect(createdEmail?.html).toContain("No PIN needed");
+    expect(createdEmail?.html).not.toContain("PIN to open");
+    expect(createdEmail?.html).toContain(`https://littlehello.example/manage/${managementToken}`);
+
+    // No PIN material at rest: no hash, salt, encrypted PIN or plaintext field.
+    const rawGift = await mongo.db(dbName).collection("gifts").findOne({ _id: id as never });
+    expect(rawGift?.pinRequired).toBe(false);
+    expect(rawGift?.pinHash).toBeNull();
+    expect(rawGift?.pinSalt).toBeNull();
+    expect(rawGift?.pinEncrypted).toBeNull();
+    expect(rawGift?.pin).toBeUndefined();
+
+    const publicGift = (await (
+      await fetch(`${baseUrl}/api/v1/gifts/${id}`)
+    ).json()) as Record<string, unknown>;
+    expect(publicGift.pinRequired).toBe(false);
+    expect(publicGift.pin).toBeUndefined();
+    expect(publicGift.pinHash).toBeUndefined();
+
+    // Opening needs no PIN at all: `{}` and an empty PIN both count and return a token.
+    const openWithoutPin = await fetch(`${baseUrl}/api/v1/gifts/${id}/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(openWithoutPin.status).toBe(200);
+    const opened = (await openWithoutPin.json()) as {
+      ok: boolean;
+      openCount: number;
+      audioToken: string;
+    };
+    expect(opened).toMatchObject({ ok: true, openCount: 1 });
+    expect(typeof opened.audioToken).toBe("string");
+
+    const openWithEmptyPin = await fetch(`${baseUrl}/api/v1/gifts/${id}/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pin: "" }),
+    });
+    expect(openWithEmptyPin.status).toBe(200);
+    expect(((await openWithEmptyPin.json()) as { openCount: number }).openCount).toBe(2);
+
+    // Audio is available with the token returned by that open.
+    const audio = await fetch(
+      `${baseUrl}/api/v1/gifts/${id}/audio?token=${encodeURIComponent(opened.audioToken)}`,
+    );
+    expect(audio.status).toBe(200);
+
+    // Replies skip the PIN check when the gift has no PIN.
+    const textReply = await fetch(`${baseUrl}/api/v1/gifts/${id}/replies`, {
+      method: "POST",
+      body: replyForm({ kind: "TEXT", text: "No PIN needed to reply." }),
+    });
+    expect(textReply.status).toBe(201);
+    const reactionReply = await fetch(`${baseUrl}/api/v1/gifts/${id}/replies`, {
+      method: "POST",
+      body: replyForm({ pin: "anything", kind: "REACTION", emoji: "🎉" }),
+    });
+    expect(reactionReply.status).toBe(201);
+
+    // Management shows no PIN and the reminder email also omits it.
+    const managementResponse = await fetch(`${baseUrl}/api/v1/manage/${managementToken}`);
+    expect(managementResponse.status).toBe(200);
+    const management = (await managementResponse.json()) as {
+      gift: Record<string, unknown>;
+      replies: Array<Record<string, unknown>>;
+    };
+    expect(management.gift.pin).toBeNull();
+    expect(management.gift.pinRequired).toBe(false);
+    expect(management.gift.openCount).toBe(2);
+    expect(management.replies).toHaveLength(2);
+
+    const resend = await fetch(`${baseUrl}/api/v1/manage/${managementToken}/email`, {
+      method: "POST",
+    });
+    expect(resend.status).toBe(200);
+    expect(emails.messages.at(-1)?.text).toContain("No PIN needed");
+    expect(emails.messages.at(-1)?.text).not.toContain("PIN:");
+    expect(emails.messages.at(-1)?.html).toContain("No PIN needed");
+    expect(emails.messages.at(-1)?.html).not.toContain("PIN to open");
+
+    // Clean up.
+    expect(
+      (await fetch(`${baseUrl}/api/v1/manage/${managementToken}`, { method: "DELETE" })).status,
+    ).toBe(200);
   });
 
   it("locks a gift's PIN after repeated failures and keeps other gifts unaffected", async () => {

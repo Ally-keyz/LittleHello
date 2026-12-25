@@ -25,6 +25,12 @@ describe("parseEnv", () => {
     expect(env.PURGE_INTERVAL_MINUTES).toBe(60);
     expect(env.EMAIL_PROVIDER).toBe("console");
     expect(env.EMAIL_FROM).toBe("LittleHello <hello@littlehello.test>");
+    expect(env.SMTP_HOST).toBeUndefined();
+    expect(env.SMTP_PORT).toBe(587);
+    expect(env.SMTP_SECURE).toBe(false);
+    expect(env.SMTP_USER).toBeUndefined();
+    expect(env.SMTP_PASS).toBeUndefined();
+    expect(env.SMTP_FROM).toBeUndefined();
     expect(env.FFMPEG_PATH).toBe("ffmpeg");
     expect(env.FFPROBE_PATH).toBe("ffprobe");
     expect(env.FINAL_MIX_ENABLED).toBe(true);
@@ -89,6 +95,40 @@ describe("parseEnv", () => {
     ).toBe("re_test");
   });
 
+  it("accepts the smtp email provider with Gmail settings and parses SMTP flags", () => {
+    const env = parseEnv({
+      ...validEnv,
+      EMAIL_PROVIDER: "smtp",
+      SMTP_HOST: "smtp.gmail.com",
+      SMTP_PORT: "465",
+      SMTP_SECURE: "true",
+      SMTP_USER: "sender@gmail.com",
+      SMTP_PASS: "app password with spaces",
+      SMTP_FROM: "LittleHello <noreply@littlehello.com>",
+    });
+    expect(env.EMAIL_PROVIDER).toBe("smtp");
+    expect(env.SMTP_HOST).toBe("smtp.gmail.com");
+    expect(env.SMTP_PORT).toBe(465);
+    expect(env.SMTP_SECURE).toBe(true);
+    expect(env.SMTP_USER).toBe("sender@gmail.com");
+    expect(env.SMTP_PASS).toBe("app password with spaces");
+    expect(env.SMTP_FROM).toBe("LittleHello <noreply@littlehello.com>");
+  });
+
+  it("requires SMTP_HOST, SMTP_USER and SMTP_PASS when the smtp provider is selected", () => {
+    const smtp = {
+      ...validEnv,
+      EMAIL_PROVIDER: "smtp",
+      SMTP_HOST: "smtp.gmail.com",
+      SMTP_USER: "sender@gmail.com",
+      SMTP_PASS: "app-password",
+    };
+    expect(() => parseEnv({ ...smtp, SMTP_HOST: undefined })).toThrowError("SMTP_HOST");
+    expect(() => parseEnv({ ...smtp, SMTP_USER: undefined })).toThrowError("SMTP_USER");
+    expect(() => parseEnv({ ...smtp, SMTP_PASS: undefined })).toThrowError("SMTP_PASS");
+    expect(parseEnv(smtp).EMAIL_PROVIDER).toBe("smtp");
+  });
+
   it("requires all Cloudinary credentials when the cloudinary image provider is selected", () => {
     expect(() =>
       parseEnv({ ...validEnv, IMAGE_PROVIDER: "cloudinary" }),
@@ -123,6 +163,10 @@ describe("parseEnv", () => {
     ["APP_PUBLIC_URL", "not-a-url", "APP_PUBLIC_URL"],
     ["MAX_IMAGE_BYTES", "10", "MAX_IMAGE_BYTES"],
     ["IMAGE_PROVIDER", "s3", "IMAGE_PROVIDER"],
+    ["EMAIL_PROVIDER", "mailgun", "EMAIL_PROVIDER"],
+    ["SMTP_SECURE", "maybe", "SMTP_SECURE"],
+    ["SMTP_PORT", "70000", "SMTP_PORT"],
+    ["SMTP_PORT", "not-a-number", "SMTP_PORT"],
   ])("rejects invalid %s and names the variable", (key, value, expectedName) => {
     expect(() => parseEnv({ ...validEnv, [key]: value })).toThrowError(expectedName);
   });

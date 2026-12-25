@@ -7,8 +7,10 @@ export type MockGift = Gift;
 export interface CreateMockGiftInput {
   occasion: Gift["occasion"];
   plan: Gift["plan"];
-  /** Optional PIN override (tests); a random 4-digit PIN is generated otherwise. */
+  /** Optional PIN override (tests); a random 4-digit PIN is generated otherwise (when a PIN is required). */
   pin?: string;
+  /** Defaults to true; false creates a gift anyone with the link can open (pin is ""). */
+  requirePin?: boolean;
   recipientName: string;
   senderName: string;
   dedication: string;

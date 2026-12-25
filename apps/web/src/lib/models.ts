@@ -11,8 +11,10 @@ export interface Gift {
   id: string;
   /** Returned at creation and on the private management link only. */
   managementToken: string;
-  /** Returned at creation and on the private management link only. */
+  /** Returned at creation and on the private management link only; empty when no PIN is required. */
   pin: string;
+  /** False when the sender chose not to require a PIN (anyone with the link can open it). */
+  pinRequired?: boolean;
   occasion: Occasion;
   plan: Plan;
   recipientName: string;

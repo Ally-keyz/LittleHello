@@ -67,9 +67,12 @@ export function RecipientMoment({
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const [pinChecking, setPinChecking] = useState(false);
+  const [openingWithoutPin, setOpeningWithoutPin] = useState(false);
   const pinInputRef = useRef<HTMLInputElement | null>(null);
   const { melody, audioUrl: melodyAudioUrl, musicEnabled } = resolveGiftMelody(gift);
   const hintMs = durationHintMs ?? gift.voiceDurationMs ?? 11_000;
+  // Live gifts require the 4-digit PIN unless the sender turned it off.
+  const pinRequired = live && gift.pinRequired !== false;
 
   const mix = useGiftMix({
     melody,
@@ -114,6 +117,43 @@ export function RecipientMoment({
     // Call play() synchronously inside the tap so iOS Safari unlocks audio.
     void mix.play();
     setStage("opening");
+    onOpen?.();
+  };
+
+  const handleOpenWithoutPin = async (): Promise<void> => {
+    if (stage !== "arrival" || !live || openingWithoutPin) {
+      return;
+    }
+    if (!onVerifyPin) {
+      // Local/demo gift without a server check: open straight away.
+      setPinError(null);
+      void mix.play();
+      setStage("box");
+      onOpen?.();
+      return;
+    }
+    setOpeningWithoutPin(true);
+    setPinError(null);
+    // Call play() synchronously inside the tap so iOS Safari unlocks audio.
+    // If the open check fails we pause again and stay on the arrival screen.
+    void mix.play();
+    try {
+      const result = await onVerifyPin("");
+      if (!result.ok) {
+        mix.pause();
+        setPinError(
+          result.message ?? "We couldn’t open this gift right now. Please try again.",
+        );
+        return;
+      }
+    } catch {
+      mix.pause();
+      setPinError("We couldn’t open this gift right now. Please try again.");
+      return;
+    } finally {
+      setOpeningWithoutPin(false);
+    }
+    setStage("box");
     onOpen?.();
   };
 
@@ -270,7 +310,7 @@ export function RecipientMoment({
               </p>
 
               <div className="col-start-1 row-start-5 mt-2 w-full self-end pt-1 md:row-start-4 md:mt-4 md:max-w-[280px] md:self-start md:justify-self-start md:pt-0">
-                {live ? (
+                {pinRequired ? (
                   <form
                     className="flex w-full flex-col gap-2"
                     onSubmit={(event) => void handlePinSubmit(event)}
@@ -328,14 +368,44 @@ export function RecipientMoment({
                     </Button>
                   </form>
                 ) : (
-                  <Button
-                    fullWidth
-                    onClick={handleOpen}
-                    disabled={stage !== "arrival"}
-                    trailingIcon={<ArrowRightIcon />}
-                  >
-                    {stage === "arrival" ? "Open your gift" : "Opening…"}
-                  </Button>
+                  <div className="flex w-full flex-col gap-2">
+                    <Button
+                      type="button"
+                      fullWidth
+                      onClick={() => {
+                        if (live) {
+                          void handleOpenWithoutPin();
+                        } else {
+                          handleOpen();
+                        }
+                      }}
+                      disabled={stage !== "arrival" || openingWithoutPin}
+                      trailingIcon={<ArrowRightIcon />}
+                    >
+                      {stage === "arrival" && !openingWithoutPin
+                        ? "Open your gift"
+                        : "Opening…"}
+                    </Button>
+                    {live ? (
+                      <>
+                        <p
+                          id="gift-open-helper"
+                          className="text-[0.68rem] leading-snug text-ink-muted"
+                        >
+                          No PIN needed for this gift.
+                        </p>
+                        {pinError ? (
+                          <p
+                            id="gift-pin-error"
+                            className="text-[0.72rem] font-semibold leading-snug text-danger"
+                            role="alert"
+                          >
+                            {pinError}
+                          </p>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
                 )}
               </div>
             </div>

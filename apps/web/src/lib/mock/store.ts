@@ -88,10 +88,12 @@ export function createMockGift(input: CreateMockGiftInput, now = new Date()): Mo
   const id = createMockGiftId();
   const managementToken = randomToken(32);
   const days = storageDaysForPlan(input.plan);
+  const pinRequired = input.requirePin !== false;
   const gift: MockGift = {
     id,
     managementToken,
-    pin: input.pin ?? createGiftPin(),
+    pin: pinRequired ? (input.pin ?? createGiftPin()) : "",
+    pinRequired,
     occasion: input.occasion,
     plan: input.plan,
     recipientName: input.recipientName,

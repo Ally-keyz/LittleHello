@@ -79,10 +79,12 @@ const createGiftSchema = z.object({
   musicVolume: volumeSchema,
   voiceVolume: volumeSchema,
   voiceDurationMs: z.number().int().nonnegative().max(120_000).nullable().optional(),
+  /** Defaults to true; set false to publish a gift anyone with the link can open. */
+  requirePin: z.boolean().optional(),
 });
 
 const openGiftSchema = z.object({
-  pin: z.string().trim().min(1).max(12),
+  pin: z.string().trim().max(12).optional(),
 });
 
 const deleteReplySchema = z.object({
@@ -213,14 +215,16 @@ function serializePublicGift(doc: GiftDoc) {
     hasStoredVoice: doc.hasStoredVoice,
     hasFinalMix: Boolean(doc.mix),
     images: (doc.images ?? []).map((image) => image.url),
+    pinRequired: doc.pinRequired !== false,
   };
 }
 
 function serializeManagementGift(doc: GiftDoc, appSecret: string) {
+  const pinRequired = doc.pinRequired !== false;
   return {
     ...serializePublicGift(doc),
     senderEmail: doc.senderEmail,
-    pin: decryptPin(doc.pinEncrypted, appSecret),
+    pin: pinRequired && doc.pinEncrypted ? decryptPin(doc.pinEncrypted, appSecret) : null,
   };
 }
 
@@ -249,6 +253,10 @@ async function checkGiftPin(
   options: Pick<RegisterGiftRoutesOptions, "appSecret" | "pinMaxAttempts" | "pinLockMs">,
   now: Date,
 ): Promise<PinCheckResult> {
+  // Gifts published without a PIN open from the private link alone.
+  if (gift.pinRequired === false) {
+    return { ok: true };
+  }
   if (gift.pinLockedUntil && gift.pinLockedUntil.getTime() > now.getTime()) {
     const retryAfterSeconds = Math.ceil((gift.pinLockedUntil.getTime() - now.getTime()) / 1000);
     const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
@@ -261,7 +269,12 @@ async function checkGiftPin(
     };
   }
 
-  if (verifyPinHash(pin, gift.pinSalt, gift.pinHash, options.appSecret)) {
+  const validPin = Boolean(
+    gift.pinSalt &&
+      gift.pinHash &&
+      verifyPinHash(pin, gift.pinSalt, gift.pinHash, options.appSecret),
+  );
+  if (validPin) {
     if (gift.pinFailedAttempts > 0 || gift.pinLockedUntil) {
       await (await store.gifts()).updateOne(
         { _id: gift._id },
@@ -391,8 +404,9 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     const data = parsed.data;
     const now = new Date();
     const id = createId();
-    const pin = createGiftPin();
-    const pinSalt = createOpaqueToken(16);
+    const pinRequired = data.requirePin !== false;
+    const pin: string | null = pinRequired ? createGiftPin() : null;
+    const pinSalt: string | null = pinRequired ? createOpaqueToken(16) : null;
     const managementToken = createOpaqueToken(32);
 
     const uploadedImages: { url: string; publicId: string }[] = [];
@@ -465,9 +479,10 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
         melodyExternal: data.melodyExternal ?? null,
         musicVolume: data.musicVolume,
         voiceVolume: data.voiceVolume,
-        pinHash: hashPin(pin, pinSalt, appSecret),
+        pinRequired,
+        pinHash: pin && pinSalt ? hashPin(pin, pinSalt, appSecret) : null,
         pinSalt,
-        pinEncrypted: encryptPin(pin, appSecret),
+        pinEncrypted: pin ? encryptPin(pin, appSecret) : null,
         pinFailedAttempts: 0,
         pinLockedUntil: null,
         managementTokenHash: hashToken(managementToken),
@@ -620,7 +635,7 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     if (!gift) {
       return reply.code(404).send({ error: "not_found", message: "This little moment isn’t available." });
     }
-    const check = await checkGiftPin(store, gift, parsed.data.pin, options, now);
+    const check = await checkGiftPin(store, gift, parsed.data.pin ?? "", options, now);
     if (!check.ok) {
       return sendPinError(reply, check);
     }
@@ -820,7 +835,7 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
           recipientName: gift.recipientName,
           senderName: gift.senderName,
           giftId: gift._id,
-          pin: decryptPin(gift.pinEncrypted, appSecret),
+          pin: gift.pinEncrypted ? decryptPin(gift.pinEncrypted, appSecret) : null,
           managementToken: token,
         }),
       );

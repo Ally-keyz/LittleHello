@@ -42,6 +42,7 @@ export function mapGift(raw: Record<string, unknown>): Gift {
     id: String(raw.id ?? ""),
     managementToken: typeof raw.managementToken === "string" ? raw.managementToken : "",
     pin: typeof raw.pin === "string" ? raw.pin : "",
+    pinRequired: raw.pinRequired !== false,
     occasion: raw.occasion as Occasion,
     plan: raw.plan as Plan,
     recipientName: String(raw.recipientName ?? ""),
@@ -105,6 +106,8 @@ export interface PublishGiftInput {
   musicVolume: number;
   voiceVolume: number;
   voiceDurationMs: number | null;
+  /** Defaults to true on the server; false publishes a gift anyone with the link can open. */
+  requirePin?: boolean;
   audio: RecordedAudio | null;
   images?: GiftImageUpload[];
 }
@@ -211,6 +214,7 @@ export function createApiClient(options: ApiClientOptions) {
         voiceVolume: input.voiceVolume,
         voiceDurationMs: input.voiceDurationMs,
         hasStoredVoice: Boolean(input.audio),
+        requirePin: input.requirePin,
         images: (input.images ?? []).map((image) => image.url).filter((url): url is string => Boolean(url)),
       });
       if (input.audio) {
@@ -231,6 +235,7 @@ export function createApiClient(options: ApiClientOptions) {
       musicVolume: input.musicVolume,
       voiceVolume: input.voiceVolume,
       voiceDurationMs: input.voiceDurationMs,
+      requirePin: input.requirePin !== false,
     };
     const form = new FormData();
     form.set("metadata", JSON.stringify(metadata));
@@ -275,7 +280,10 @@ export function createApiClient(options: ApiClientOptions) {
   async function verifyGiftPin(giftId: string, pin: string): Promise<PinVerificationResult> {
     if (isLocalGift(giftId)) {
       const gift = getMockGift(giftId);
-      if (!gift || gift.pin !== pin) {
+      if (!gift) {
+        return { ok: false };
+      }
+      if (gift.pinRequired !== false && gift.pin !== pin) {
         return { ok: false };
       }
       recordMockGiftOpen(giftId);

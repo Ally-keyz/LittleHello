@@ -95,9 +95,23 @@ const envSchema = z
       .min(0, "PURGE_INTERVAL_MINUTES cannot be negative.")
       .default(60),
 
-    EMAIL_PROVIDER: z.enum(["console", "resend", "disabled"]).default("console"),
+    EMAIL_PROVIDER: z.enum(["console", "resend", "smtp", "disabled"]).default("console"),
     RESEND_API_KEY: z.string().trim().min(1).optional(),
     EMAIL_FROM: z.string().trim().min(1).default("LittleHello <hello@littlehello.test>"),
+    SMTP_HOST: z.string().trim().min(1).optional(),
+    SMTP_PORT: z.coerce
+      .number({ error: "SMTP_PORT must be a number." })
+      .int()
+      .min(1)
+      .max(65535)
+      .default(587),
+    SMTP_SECURE: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    SMTP_USER: z.string().trim().min(1).optional(),
+    SMTP_PASS: z.string().min(1).optional(),
+    SMTP_FROM: z.string().trim().min(1).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && !data.APP_SECRET) {
@@ -113,6 +127,29 @@ const envSchema = z
         path: ["RESEND_API_KEY"],
         message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend.",
       });
+    }
+    if (data.EMAIL_PROVIDER === "smtp") {
+      if (!data.SMTP_HOST) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SMTP_HOST"],
+          message: "SMTP_HOST is required when EMAIL_PROVIDER=smtp.",
+        });
+      }
+      if (!data.SMTP_USER) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SMTP_USER"],
+          message: "SMTP_USER is required when EMAIL_PROVIDER=smtp.",
+        });
+      }
+      if (!data.SMTP_PASS) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["SMTP_PASS"],
+          message: "SMTP_PASS is required when EMAIL_PROVIDER=smtp.",
+        });
+      }
     }
     if (data.IMAGE_PROVIDER === "cloudinary") {
       if (!data.CLOUDINARY_CLOUD_NAME) {

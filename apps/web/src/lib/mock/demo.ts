@@ -14,6 +14,7 @@ export function createDemoGift(now = new Date()): MockGift {
     id: DEMO_GIFT_ID,
     managementToken: DEMO_MANAGE_TOKEN,
     pin: DEMO_GIFT_PIN,
+    pinRequired: true,
     occasion: "birthday",
     plan: "FREE",
     recipientName: "Amina",

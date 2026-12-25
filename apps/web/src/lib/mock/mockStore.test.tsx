@@ -22,7 +22,10 @@ afterEach(() => {
   clearMockAudioMemory();
 });
 
-function makeGift(plan: "FREE" | "FULL_MOMENT" = "FREE") {
+function makeGift(
+  plan: "FREE" | "FULL_MOMENT" = "FREE",
+  overrides: { requirePin?: boolean } = {},
+) {
   return createMockGift({
     occasion: "birthday",
     plan,
@@ -35,6 +38,7 @@ function makeGift(plan: "FREE" | "FULL_MOMENT" = "FREE") {
     voiceVolume: 1,
     voiceDurationMs: 11_000,
     hasStoredVoice: false,
+    ...overrides,
   });
 }
 
@@ -168,6 +172,19 @@ describe("Management page replies (free for now)", () => {
     expect(screen.queryByText(/locked/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Upgrade/i })).not.toBeInTheDocument();
     expect(getMockGift(gift.id)?.plan).toBe("FREE");
+  });
+
+  it("creates a no-PIN gift and shows No PIN on its management page", async () => {
+    const gift = makeGift("FREE", { requirePin: false });
+    expect(gift.pin).toBe("");
+    expect(gift.pinRequired).toBe(false);
+    recordMockGiftOpen(gift.id);
+
+    renderApp([`/manage/${gift.managementToken}`]);
+    expect(await screen.findByRole("heading", { level: 1, name: "For Amina" })).toBeInTheDocument();
+    expect(screen.getByText("No PIN")).toBeInTheDocument();
+    expect(screen.queryByText(/^PIN /)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Opened" })).toBeInTheDocument();
   });
 
   it("shows built-in demo replies on the Free demo management link", async () => {
