@@ -51,11 +51,11 @@ const VARIANTS: Record<ButtonVariant, string> = {
   secondary:
     "border-accent bg-surface text-ink hover:border-accent-strong hover:bg-accent-soft",
   ghost: "border-transparent bg-transparent text-ink hover:bg-accent-soft hover:text-accent-strong",
-  ivory: "border-ink bg-ink text-white hover:bg-[#1a1614]",
+  ivory: "border-ink bg-ink text-bg hover:opacity-90",
   ivoryOutline: "border-ink bg-transparent text-ink hover:border-accent hover:bg-accent-soft",
   danger: "border-danger bg-transparent text-danger hover:bg-danger-soft",
   dangerSolid:
-    "border-danger bg-danger text-white hover:border-[#961d14] hover:bg-[#961d14]",
+    "border-danger bg-danger text-bg hover:opacity-90",
 };
 
 const SIZES: Record<ButtonSize, string> = {

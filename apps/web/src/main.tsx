@@ -6,7 +6,10 @@ import "@fontsource-variable/tasa-orbiter/wght.css";
 import "@fontsource-variable/geist-mono/wght.css";
 import "./styles/tokens.css";
 import { App } from "./App.js";
+import { applyStoredPaintTheme } from "./lib/paintPalette.js";
 import { DraftProvider } from "./state/DraftProvider.js";
+
+applyStoredPaintTheme();
 
 const rootElement = document.getElementById("root");
 if (!rootElement) {
