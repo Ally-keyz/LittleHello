@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
+import { PaintPalette } from "./components/PaintPalette/PaintPalette.js";
 import { NotFoundPage } from "./screens/NotFoundPage.js";
 
 // Every screen, including the landing page, is split into its own chunk so
@@ -69,7 +70,7 @@ export function App() {
   return (
     <>
       <a
-        className="fixed left-1/2 top-2 z-[1000] -translate-x-1/2 -translate-y-[200%] rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-white no-underline transition-transform focus-visible:translate-y-0"
+        className="fixed left-1/2 top-2 z-[1000] -translate-x-1/2 -translate-y-[200%] rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-bg no-underline transition-transform focus-visible:translate-y-0"
         href="#main-content"
       >
         Skip to content
@@ -99,6 +100,7 @@ export function App() {
           </Suspense>
         </motion.div>
       </AnimatePresence>
+      <PaintPalette />
     </>
   );
 }

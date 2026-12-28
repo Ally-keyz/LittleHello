@@ -55,7 +55,7 @@ export function ScreenLayout({
           {children}
         </div>
         {footer ? (
-          <div className="mt-auto flex flex-none flex-col gap-2 pt-1 md:flex-row md:flex-wrap md:items-center md:justify-end md:gap-3 md:pt-1.5 md:[&>a]:w-auto md:[&>a]:min-w-[200px] md:[&>a]:px-8 md:[&>button]:w-auto md:[&>button]:min-w-[200px] md:[&>button]:px-8">
+          <div className="mt-auto flex flex-none flex-col gap-2 pr-16 pt-1 md:flex-row md:flex-wrap md:items-center md:justify-end md:gap-3 md:pr-24 md:pt-1.5 md:[&>a]:w-auto md:[&>a]:min-w-[200px] md:[&>a]:px-8 md:[&>button]:w-auto md:[&>button]:min-w-[200px] md:[&>button]:px-8">
             {footer}
           </div>
         ) : null}

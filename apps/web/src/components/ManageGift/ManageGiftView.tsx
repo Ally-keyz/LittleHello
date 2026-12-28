@@ -341,7 +341,7 @@ export function ManageGiftView({
               >
                 Delete for good?
               </h3>
-              <p className="text-[0.75rem] leading-snug text-[#8f1f15]">
+              <p className="text-[0.75rem] leading-snug text-danger">
                 This can’t be undone. {isDemo ? "This is the demo gift, so the sample link will still be here for review." : "The gift link will stop working immediately."}
               </p>
               {deleteError ? (

@@ -219,3 +219,66 @@
     }
   }
 }
+
+@layer components {
+  .paint-blob {
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    border-radius: 46% 54% 52% 48% / 51% 45% 55% 49%;
+    background:
+      radial-gradient(
+        circle at 32% 26%,
+        color-mix(in srgb, var(--paint) 36%, #ffffff) 0%,
+        color-mix(in srgb, var(--paint) 86%, #ffffff) 26%,
+        var(--paint) 54%,
+        color-mix(in srgb, var(--paint) 70%, #000000) 100%
+      );
+    box-shadow:
+      inset -3px -5px 9px rgba(46, 24, 8, 0.22),
+      inset 3px 4px 8px rgba(255, 255, 255, 0.4),
+      0 8px 14px -5px rgba(54, 30, 10, 0.55),
+      0 2px 3px rgba(54, 30, 10, 0.28);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .paint-blob::after {
+    content: "";
+    position: absolute;
+    left: 21%;
+    top: 15%;
+    width: 34%;
+    height: 24%;
+    border-radius: 50%;
+    background: radial-gradient(
+      ellipse at center,
+      rgba(255, 255, 255, 0.82) 0%,
+      rgba(255, 255, 255, 0) 75%
+    );
+    transform: rotate(-22deg);
+    pointer-events: none;
+  }
+
+  .paint-blob[aria-pressed="true"] {
+    outline: 3px solid rgba(255, 255, 255, 0.95);
+    outline-offset: 3px;
+  }
+
+  .paint-blob:focus-visible {
+    outline: 3px solid #fffaf3;
+    outline-offset: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .paint-theme-shift,
+  .paint-theme-shift *,
+  .paint-theme-shift *::before,
+  .paint-theme-shift *::after {
+    transition-property: background-color, border-color, color, fill, stroke, box-shadow !important;
+    transition-duration: 520ms !important;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+}

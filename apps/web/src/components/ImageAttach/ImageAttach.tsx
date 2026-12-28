@@ -115,7 +115,7 @@ export function ImageAttach() {
               className="block h-full w-full rounded-xl object-cover"
             />
             <span
-              className="absolute right-0 top-0 inline-flex h-5 w-5 items-center justify-center rounded-bl-xl bg-ink text-white transition-colors group-hover:bg-danger"
+              className="absolute right-0 top-0 inline-flex h-5 w-5 items-center justify-center rounded-bl-xl bg-ink text-bg transition-colors group-hover:bg-danger"
               aria-hidden="true"
             >
               <CloseIcon size={11} />
