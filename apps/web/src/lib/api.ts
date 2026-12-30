@@ -1,7 +1,16 @@
-import type { Occasion, Plan } from "@littlehello/shared";
+import { isGiftTemplate, type GiftTemplate, type GroupStatus, type Occasion, type Plan } from "@littlehello/shared";
 import type { RecordedAudio } from "./useRecorder.js";
 import type { ExternalMelody } from "./melodyCatalog.js";
-import type { Gift, Reply, ReplyKind } from "./models.js";
+import type {
+  Gift,
+  GroupContribution,
+  GroupCreateResult,
+  GroupManagementData,
+  GroupPublishResult,
+  GroupSurprise,
+  Reply,
+  ReplyKind,
+} from "./models.js";
 import { audioKeys, deleteGiftAudio, deleteMockAudio, getMockAudio, putMockAudio } from "./mock/audioStore.js";
 import { DEMO_GIFT_ID, DEMO_MANAGE_TOKEN } from "./mock/demo.js";
 import {
@@ -70,6 +79,48 @@ export function mapGift(raw: Record<string, unknown>): Gift {
       ? raw.images.filter((url): url is string => typeof url === "string")
       : [],
     ...(typeof raw.emailSent === "boolean" ? { emailSent: raw.emailSent } : {}),
+    ...(isGiftTemplate(raw.template) ? { template: raw.template } : {}),
+    ...(raw.kind === "GROUP" || raw.kind === "SINGLE" ? { kind: raw.kind } : {}),
+    ...(Array.isArray(raw.contributions)
+      ? { contributions: raw.contributions.map((item) => mapGroupContribution(asRecord(item))) }
+      : {}),
+  };
+}
+
+export function mapGroupContribution(raw: Record<string, unknown>): GroupContribution {
+  return {
+    id: String(raw.id ?? ""),
+    order: Number(raw.order ?? 0),
+    displayName: String(raw.displayName ?? ""),
+    dedication: typeof raw.dedication === "string" ? raw.dedication : null,
+    audioDurationMs: Number(raw.audioDurationMs ?? 0),
+    imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : null,
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+  };
+}
+
+export function mapGroupSurprise(raw: Record<string, unknown>): GroupSurprise {
+  return {
+    id: String(raw.id ?? ""),
+    occasion: raw.occasion as Occasion,
+    recipientName: String(raw.recipientName ?? ""),
+    senderName: String(raw.senderName ?? ""),
+    dedication: String(raw.dedication ?? ""),
+    invitationDeadline: String(raw.invitationDeadline ?? new Date().toISOString()),
+    maxContributors: Number(raw.maxContributors ?? 0),
+    requirePin: raw.requirePin !== false,
+    melodySlug: String(raw.melodySlug ?? "none"),
+    musicVolume: Number(raw.musicVolume ?? 0.35),
+    voiceVolume: Number(raw.voiceVolume ?? 1),
+    ...(isGiftTemplate(raw.template) ? { template: raw.template } : {}),
+    status: (raw.status === "PUBLISHED" ? "PUBLISHED" : "COLLECTING") as GroupStatus,
+    publishedGiftId: typeof raw.publishedGiftId === "string" ? raw.publishedGiftId : null,
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    contributionCount: Number(raw.contributionCount ?? 0),
+    spotsLeft: Number(raw.spotsLeft ?? 0),
+    isFull: Boolean(raw.isFull),
+    deadlinePassed: Boolean(raw.deadlinePassed),
+    isClosed: Boolean(raw.isClosed),
   };
 }
 
@@ -108,6 +159,8 @@ export interface PublishGiftInput {
   voiceDurationMs: number | null;
   /** Defaults to true on the server; false publishes a gift anyone with the link can open. */
   requirePin?: boolean;
+  /** Recipient viewing template (defaults to "classic" when omitted). */
+  template?: GiftTemplate;
   audio: RecordedAudio | null;
   images?: GiftImageUpload[];
 }
@@ -153,6 +206,35 @@ export interface CreateReplyInput {
   emoji?: string;
   audio?: { blob: Blob; mimeType: string; fileName?: string } | null;
   audioDurationMs?: number;
+}
+
+export interface CreateGroupInput {
+  occasion: Occasion;
+  recipientName: string;
+  senderName: string;
+  dedication: string;
+  invitationDeadline: string;
+  maxContributors: number;
+  requirePin?: boolean;
+  melodySlug?: string;
+  musicVolume?: number;
+  voiceVolume?: number;
+  template?: GiftTemplate;
+}
+
+export interface SubmitGroupContributionInput {
+  inviteToken: string;
+  displayName: string;
+  dedication?: string;
+  audio: RecordedAudio;
+  image?: GiftImageUpload | null;
+}
+
+export interface UpdateGroupSettingsInput {
+  invitationDeadline?: string;
+  maxContributors?: number;
+  dedication?: string;
+  template?: GiftTemplate;
 }
 
 export interface AudioAccessOptions {
@@ -215,6 +297,7 @@ export function createApiClient(options: ApiClientOptions) {
         voiceDurationMs: input.voiceDurationMs,
         hasStoredVoice: Boolean(input.audio),
         requirePin: input.requirePin,
+        template: input.template,
         images: (input.images ?? []).map((image) => image.url).filter((url): url is string => Boolean(url)),
       });
       if (input.audio) {
@@ -236,6 +319,7 @@ export function createApiClient(options: ApiClientOptions) {
       voiceVolume: input.voiceVolume,
       voiceDurationMs: input.voiceDurationMs,
       requirePin: input.requirePin !== false,
+      ...(input.template ? { template: input.template } : {}),
     };
     const form = new FormData();
     form.set("metadata", JSON.stringify(metadata));
@@ -504,6 +588,212 @@ export function createApiClient(options: ApiClientOptions) {
     return response.blob();
   }
 
+  async function createGroupSurprise(input: CreateGroupInput): Promise<GroupCreateResult> {
+    const response = await fetchImpl(`${baseUrl}/api/v1/groups`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    return {
+      group: mapGroupSurprise(asRecord(data.group)),
+      creatorToken: String(data.creatorToken ?? ""),
+      inviteToken: String(data.inviteToken ?? ""),
+      inviteUrl: String(data.inviteUrl ?? ""),
+      manageUrl: String(data.manageUrl ?? ""),
+    };
+  }
+
+  async function loadGroupInvite(inviteToken: string): Promise<GroupSurprise | null> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/invite/${encodeURIComponent(inviteToken)}`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    return mapGroupSurprise(asRecord(data.group));
+  }
+
+  async function submitGroupContribution(
+    input: SubmitGroupContributionInput,
+  ): Promise<{ contribution: GroupContribution; contributionToken: string }> {
+    const form = new FormData();
+    form.set(
+      "metadata",
+      JSON.stringify({
+        displayName: input.displayName,
+        ...(input.dedication ? { dedication: input.dedication } : {}),
+        audioDurationMs: Math.max(100, Math.round(input.audio.durationMs)),
+      }),
+    );
+    form.set(
+      "audio",
+      uploadBlob(input.audio.blob, input.audio.mimeType),
+      input.audio.fileName ?? "voice-note",
+    );
+    if (input.image) {
+      form.set(
+        "image",
+        uploadBlob(input.image.blob, input.image.mimeType, "image/jpeg"),
+        input.image.fileName ?? "photo",
+      );
+    }
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/invite/${encodeURIComponent(input.inviteToken)}/contributions`,
+      { method: "POST", body: form },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    return {
+      contribution: mapGroupContribution(asRecord(data.contribution)),
+      contributionToken: String(data.contributionToken ?? ""),
+    };
+  }
+
+  async function loadGroupManagement(creatorToken: string): Promise<GroupManagementData | null> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/manage/${encodeURIComponent(creatorToken)}`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    const rawItems = Array.isArray(data.contributions) ? data.contributions : [];
+    return {
+      group: mapGroupSurprise(asRecord(data.group)),
+      inviteToken: typeof data.inviteToken === "string" ? data.inviteToken : null,
+      inviteUrl: typeof data.inviteUrl === "string" ? data.inviteUrl : null,
+      contributions: rawItems.map((item) => mapGroupContribution(asRecord(item))),
+    };
+  }
+
+  async function updateGroupSettings(
+    creatorToken: string,
+    updates: UpdateGroupSettingsInput,
+  ): Promise<GroupSurprise> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/manage/${encodeURIComponent(creatorToken)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    return mapGroupSurprise(asRecord(data.group));
+  }
+
+  async function deleteGroupContribution(
+    creatorToken: string,
+    contributionId: string,
+  ): Promise<void> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/manage/${encodeURIComponent(creatorToken)}/contributions/${encodeURIComponent(contributionId)}`,
+      { method: "DELETE" },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+  }
+
+  async function reorderGroupContributions(
+    creatorToken: string,
+    contributionIds: string[],
+  ): Promise<string[]> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/manage/${encodeURIComponent(creatorToken)}/reorder`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contributionIds }),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    return Array.isArray(data.contributionIds)
+      ? data.contributionIds.filter((id): id is string => typeof id === "string")
+      : contributionIds;
+  }
+
+  async function publishGroupSurprise(
+    creatorToken: string,
+    options: { plan?: Plan; requirePin?: boolean; senderEmail?: string } = {},
+  ): Promise<GroupPublishResult> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/manage/${encodeURIComponent(creatorToken)}/publish`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(options),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    const data = asRecord(await response.json());
+    return {
+      giftId: String(data.giftId ?? ""),
+      pin: typeof data.pin === "string" ? data.pin : null,
+      pinRequired: data.pinRequired !== false,
+      managementToken: String(data.managementToken ?? ""),
+      giftUrl: String(data.giftUrl ?? ""),
+      manageUrl: String(data.manageUrl ?? ""),
+      publishedAt: String(data.publishedAt ?? new Date().toISOString()),
+      expiresAt: String(data.expiresAt ?? new Date().toISOString()),
+      contributionCount: Number(data.contributionCount ?? 0),
+    };
+  }
+
+  async function loadGroupContributionAudioForCreator(
+    creatorToken: string,
+    contributionId: string,
+  ): Promise<Blob | null> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/groups/manage/${encodeURIComponent(creatorToken)}/contributions/${encodeURIComponent(contributionId)}/audio`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return response.blob();
+  }
+
+  async function loadGiftContributionAudio(
+    giftId: string,
+    contributionId: string,
+    access: AudioAccessOptions = {},
+  ): Promise<Blob | null> {
+    const response = await fetchImpl(
+      `${baseUrl}/api/v1/gifts/${encodeURIComponent(giftId)}/contributions/${encodeURIComponent(contributionId)}/audio${audioQuery(access)}`,
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response));
+    }
+    return response.blob();
+  }
+
   return {
     publishGift,
     loadGiftForRecipient,
@@ -516,6 +806,16 @@ export function createApiClient(options: ApiClientOptions) {
     createReplyForGift,
     deleteReplyForGift,
     loadReplyAudio,
+    createGroupSurprise,
+    loadGroupInvite,
+    submitGroupContribution,
+    loadGroupManagement,
+    updateGroupSettings,
+    deleteGroupContribution,
+    reorderGroupContributions,
+    publishGroupSurprise,
+    loadGroupContributionAudioForCreator,
+    loadGiftContributionAudio,
   };
 }
 
@@ -535,3 +835,13 @@ export const sendManagementEmail = defaultClient.sendManagementEmail;
 export const createReplyForGift = defaultClient.createReplyForGift;
 export const deleteReplyForGift = defaultClient.deleteReplyForGift;
 export const loadReplyAudio = defaultClient.loadReplyAudio;
+export const createGroupSurprise = defaultClient.createGroupSurprise;
+export const loadGroupInvite = defaultClient.loadGroupInvite;
+export const submitGroupContribution = defaultClient.submitGroupContribution;
+export const loadGroupManagement = defaultClient.loadGroupManagement;
+export const updateGroupSettings = defaultClient.updateGroupSettings;
+export const deleteGroupContribution = defaultClient.deleteGroupContribution;
+export const reorderGroupContributions = defaultClient.reorderGroupContributions;
+export const publishGroupSurprise = defaultClient.publishGroupSurprise;
+export const loadGroupContributionAudioForCreator = defaultClient.loadGroupContributionAudioForCreator;
+export const loadGiftContributionAudio = defaultClient.loadGiftContributionAudio;

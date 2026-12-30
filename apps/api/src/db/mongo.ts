@@ -1,7 +1,7 @@
 import { setServers as setDnsServers } from "node:dns";
 import { buffer as streamToBuffer } from "node:stream/consumers";
 import { GridFSBucket, MongoClient, ObjectId, type Collection, type Db } from "mongodb";
-import type { Occasion, Plan } from "@littlehello/shared";
+import type { GiftTemplate, GroupStatus, Occasion, Plan } from "@littlehello/shared";
 
 export interface ExternalMelodyDoc {
   id: string;
@@ -55,6 +55,60 @@ export interface GiftDoc {
   mix: StoredAudio | null;
   /** Optional gift photos shown as faded memory snapshots around the voice. */
   images: { url: string; publicId: string }[];
+  /** Optional recipient viewing template; absent on legacy gifts (renders Classic). */
+  template?: GiftTemplate;
+  /** "GROUP" for published Group Voice Surprises; absent on legacy/single gifts. */
+  kind?: "SINGLE" | "GROUP";
+  groupSurpriseId?: string | null;
+  /** Ordered contributions transferred from the group at publish time. */
+  contributions?: GroupContributionSnapshot[];
+}
+
+export interface GroupSurpriseDoc {
+  _id: string;
+  occasion: Occasion;
+  recipientName: string;
+  senderName: string;
+  dedication: string;
+  invitationDeadline: Date;
+  maxContributors: number;
+  requirePin: boolean;
+  melodySlug: string;
+  musicVolume: number;
+  voiceVolume: number;
+  template?: GiftTemplate;
+  creatorTokenHash: string;
+  inviteTokenHash: string;
+  /** AES-256-GCM encrypted copy so the creator can re-copy the invite link on reload. */
+  inviteTokenEncrypted?: string | null;
+  status: GroupStatus;
+  publishedGiftId: string | null;
+  createdAt: Date;
+  /** Kept alive for a grace period after the invitation deadline / publish. */
+  expiresAt: Date;
+}
+
+export interface GroupContributionDoc {
+  _id: string;
+  groupId: string;
+  order: number;
+  displayName: string;
+  dedication: string | null;
+  audio: StoredAudio;
+  audioDurationMs: number;
+  image: { url: string; publicId: string } | null;
+  contributionTokenHash: string;
+  createdAt: Date;
+}
+
+export interface GroupContributionSnapshot {
+  id: string;
+  order: number;
+  displayName: string;
+  dedication: string | null;
+  audio: StoredAudio;
+  audioDurationMs: number;
+  image: { url: string; publicId: string } | null;
 }
 
 export interface ReplyDoc {
@@ -145,6 +199,17 @@ export class MongoStore {
         await database.collection("gifts").createIndex({ expiresAt: 1 });
         await database.collection("replies").createIndex({ giftId: 1, createdAt: 1 });
         await database
+          .collection("groupSurprises")
+          .createIndex({ creatorTokenHash: 1 }, { unique: true });
+        await database
+          .collection("groupSurprises")
+          .createIndex({ inviteTokenHash: 1 }, { unique: true });
+        await database.collection("groupSurprises").createIndex({ expiresAt: 1 });
+        await database.collection("groupContributions").createIndex({ groupId: 1, order: 1 });
+        await database
+          .collection("groupContributions")
+          .createIndex({ contributionTokenHash: 1 }, { unique: true });
+        await database
           .collection<RateLimitDoc>("rate_limits")
           .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
         this.client = client;
@@ -177,6 +242,14 @@ export class MongoStore {
 
   async rateLimits(): Promise<Collection<RateLimitDoc>> {
     return (await this.db()).collection<RateLimitDoc>("rate_limits");
+  }
+
+  async groupSurprises(): Promise<Collection<GroupSurpriseDoc>> {
+    return (await this.db()).collection<GroupSurpriseDoc>("groupSurprises");
+  }
+
+  async groupContributions(): Promise<Collection<GroupContributionDoc>> {
+    return (await this.db()).collection<GroupContributionDoc>("groupContributions");
   }
 
   async putAudio(
@@ -317,6 +390,10 @@ export class MongoStore {
         await this.deleteAudio(gift.mix.fileId);
         audioFiles += 1;
       }
+      for (const contribution of gift.contributions ?? []) {
+        await this.deleteAudio(contribution.audio.fileId);
+        audioFiles += 1;
+      }
       if (onPurgedGift) {
         try {
           await onPurgedGift(gift);
@@ -328,6 +405,38 @@ export class MongoStore {
     }
 
     return { gifts: expired.length, replies: replyCount, audioFiles };
+  }
+
+  /**
+   * Deletes expired group surprises (collection drafts that were never
+   * published) together with their contributions and GridFS audio. Published
+   * groups are handled by `purgeExpired` through the resulting gift.
+   */
+  async purgeExpiredGroups(
+    now: Date = new Date(),
+    onPurgedContribution?: (contribution: GroupContributionDoc) => Promise<void>,
+  ): Promise<number> {
+    const groups = await this.groupSurprises();
+    const contributions = await this.groupContributions();
+    const expired = await groups.find({ expiresAt: { $lte: now } }).toArray();
+    for (const group of expired) {
+      const items = await contributions.find({ groupId: group._id }).toArray();
+      for (const item of items) {
+        await this.deleteAudio(item.audio.fileId);
+        if (onPurgedContribution) {
+          try {
+            await onPurgedContribution(item);
+          } catch {
+            // External cleanup must never block removal of the Mongo data.
+          }
+        }
+      }
+      if (items.length > 0) {
+        await contributions.deleteMany({ groupId: group._id });
+      }
+      await groups.deleteOne({ _id: group._id });
+    }
+    return expired.length;
   }
 
   async close(): Promise<void> {

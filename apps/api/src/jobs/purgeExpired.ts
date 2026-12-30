@@ -5,7 +5,7 @@ import type { ImageStore } from "../lib/imageStore.js";
 export interface PurgeOptions {
   /** Cleans up external images (Cloudinary) for purged gifts. */
   imageStore?: ImageStore;
-  logger?: Pick<FastifyBaseLogger, "warn">;
+  logger?: Pick<FastifyBaseLogger, "warn" | "info">;
   now?: Date;
 }
 
@@ -22,16 +22,43 @@ export async function purgeExpiredGifts(
     if (!imageStore) {
       return;
     }
+    const publicIds = new Set<string>();
     for (const image of gift.images ?? []) {
+      publicIds.add(image.publicId);
+    }
+    for (const contribution of gift.contributions ?? []) {
+      if (contribution.image) {
+        publicIds.add(contribution.image.publicId);
+      }
+    }
+    for (const publicId of publicIds) {
       try {
-        await imageStore.deleteImage(image.publicId);
+        await imageStore.deleteImage(publicId);
       } catch (error) {
         logger?.warn(
-          { err: error, giftId: gift._id, publicId: image.publicId },
+          { err: error, giftId: gift._id, publicId },
           "Failed to delete expired gift image",
         );
       }
     }
+  }).then(async (result) => {
+    const purgedGroups = await store.purgeExpiredGroups(now ?? new Date(), async (contribution) => {
+      if (!imageStore || !contribution.image) {
+        return;
+      }
+      try {
+        await imageStore.deleteImage(contribution.image.publicId);
+      } catch (error) {
+        logger?.warn(
+          { err: error, groupId: contribution.groupId, publicId: contribution.image.publicId },
+          "Failed to delete expired group contribution image",
+        );
+      }
+    });
+    if (purgedGroups > 0) {
+      logger?.info({ groups: purgedGroups }, "Purged expired group surprises");
+    }
+    return result;
   });
 }
 

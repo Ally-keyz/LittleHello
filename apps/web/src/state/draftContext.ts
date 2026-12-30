@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { Occasion, Plan } from "@littlehello/shared";
+import type { GiftTemplate, Occasion, Plan } from "@littlehello/shared";
 import type { ExternalMelody } from "../lib/melodyCatalog.js";
 import type { RecordedAudio } from "../lib/useRecorder.js";
 
@@ -29,6 +29,8 @@ export interface GiftDraft {
   senderEmail: string;
   /** Require the 4-digit gift PIN before opening (defaults to on). */
   requirePin: boolean;
+  /** Selected recipient viewing template. */
+  template: GiftTemplate;
   /** Non-serialisable audio asset. Kept in memory only. */
   audio: RecordedAudio | null;
   /** Optional non-serialisable gift photos (up to LIMITS.giftImagesMax). Kept in memory only. */

@@ -6,6 +6,7 @@ import {
   OCCASIONS,
   PLANS,
   emailSchema,
+  giftTemplateSchema,
   melodySlugSchema,
   reactionEmojiSchema,
   replyTextSchema,
@@ -81,6 +82,8 @@ const createGiftSchema = z.object({
   voiceDurationMs: z.number().int().nonnegative().max(120_000).nullable().optional(),
   /** Defaults to true; set false to publish a gift anyone with the link can open. */
   requirePin: z.boolean().optional(),
+  /** Optional recipient viewing template (defaults to "classic" on display). */
+  template: giftTemplateSchema.optional(),
 });
 
 const openGiftSchema = z.object({
@@ -216,6 +219,21 @@ function serializePublicGift(doc: GiftDoc) {
     hasFinalMix: Boolean(doc.mix),
     images: (doc.images ?? []).map((image) => image.url),
     pinRequired: doc.pinRequired !== false,
+    ...(doc.template ? { template: doc.template } : {}),
+    ...(doc.kind ? { kind: doc.kind } : {}),
+    ...(doc.contributions
+      ? {
+          contributions: doc.contributions.map((item) => ({
+            id: item.id,
+            order: item.order,
+            displayName: item.displayName,
+            dedication: item.dedication,
+            audioDurationMs: item.audioDurationMs,
+            imageUrl: item.image ? item.image.url : null,
+            createdAt: doc.publishedAt.toISOString(),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -498,6 +516,7 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
         audio: storedAudio,
         mix: storedMix,
         images: uploadedImages,
+        ...(data.template ? { template: data.template } : {}),
       };
       await (await store.gifts()).insertOne(doc);
     } catch (error) {
@@ -576,7 +595,38 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
       .send(audio.bytes);
   });
 
-  // Server-rendered final mix (voice + melody with prelude and ducking).
+  // Stream an individual contribution voice recording from a published Group
+  // Voice Surprise. Uses the exact same auth as gift audio (audio token or
+  // management token).
+  app.get("/api/v1/gifts/:id/contributions/:contributionId/audio", async (request, reply) => {
+    const { id, contributionId } = request.params as { id: string; contributionId: string };
+    const gift = await (await store.gifts()).findOne({
+      _id: id,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!gift || !gift.contributions) {
+      return reply.code(404).send({ error: "not_found", message: "No audio found." });
+    }
+    const contribution = gift.contributions.find((item) => item.id === contributionId);
+    if (!contribution) {
+      return reply.code(404).send({ error: "not_found", message: "No audio found." });
+    }
+    if (!giftAudioAuthorized(request.query as AudioAuthQuery, gift, appSecret)) {
+      return reply.code(401).send({
+        error: "unauthorized",
+        message: "Verify the PIN to listen to this gift.",
+      });
+    }
+    const audio = await store.getAudio(contribution.audio.fileId);
+    if (!audio) {
+      return reply.code(404).send({ error: "not_found", message: "No audio found." });
+    }
+    return reply
+      .header("Content-Type", audio.mimeType)
+      .header("Content-Length", String(audio.bytes.length))
+      .header("Cache-Control", "private, max-age=3600")
+      .send(audio.bytes);
+  });
   // Same auth as raw audio: audio token from /open or the management token.
   app.get("/api/v1/gifts/:id/mix", async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -863,12 +913,22 @@ export function registerGiftRoutes(app: FastifyInstance, options: RegisterGiftRo
     await (await store.replies()).deleteMany({ giftId: gift._id });
     await store.deleteAudio(gift.audio?.fileId);
     await store.deleteAudio(gift.mix?.fileId);
+    const imagePublicIds = new Set<string>();
+    for (const contribution of gift.contributions ?? []) {
+      await store.deleteAudio(contribution.audio.fileId);
+      if (contribution.image) {
+        imagePublicIds.add(contribution.image.publicId);
+      }
+    }
     for (const image of gift.images ?? []) {
+      imagePublicIds.add(image.publicId);
+    }
+    for (const publicId of imagePublicIds) {
       try {
-        await imageStore.deleteImage(image.publicId);
+        await imageStore.deleteImage(publicId);
       } catch (error) {
         request.log.warn(
-          { err: error, giftId: gift._id, publicId: image.publicId },
+          { err: error, giftId: gift._id, publicId },
           "Failed to delete gift image from image store",
         );
       }

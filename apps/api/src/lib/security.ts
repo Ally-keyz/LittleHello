@@ -89,6 +89,33 @@ export function decryptPin(payload: string, secret: string): string {
 }
 
 /**
+ * Encrypts an opaque token (e.g. a group invite link token) at rest so the
+ * creator can retrieve and re-share the link after reloading their dashboard.
+ */
+export function encryptSecret(value: string, secret: string): string {
+  const key = deriveKey(secret, "secret-enc");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv, tag, ciphertext].map((part) => part.toString("base64url")).join(".");
+}
+
+export function decryptSecret(payload: string, secret: string): string {
+  const [ivPart, tagPart, dataPart] = payload.split(".");
+  if (!ivPart || !tagPart || !dataPart) {
+    throw new Error("Stored secret payload is malformed.");
+  }
+  const key = deriveKey(secret, "secret-enc");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(ivPart, "base64url"));
+  decipher.setAuthTag(Buffer.from(tagPart, "base64url"));
+  return Buffer.concat([
+    decipher.update(Buffer.from(dataPart, "base64url")),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+/**
  * Short-lived HMAC token issued after a successful PIN check. It authorises
  * streaming the gift's audio (and its replies' audio) without re-sending the
  * PIN. Format: `expSeconds.signature`.

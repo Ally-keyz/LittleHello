@@ -1,4 +1,10 @@
-import { LIMITS, getMelodiesForOccasion, isOccasion, type Occasion } from "@littlehello/shared";
+import {
+  LIMITS,
+  getMelodiesForOccasion,
+  isGiftTemplate,
+  isOccasion,
+  type Occasion,
+} from "@littlehello/shared";
 import { NO_MELODY_SLUG, parseStoredExternalMelody } from "../lib/melodyCatalog.js";
 import type { GiftDraft } from "./draftContext.js";
 
@@ -21,6 +27,7 @@ export function createEmptyDraft(): GiftDraft {
     plan: "FREE",
     senderEmail: "",
     requirePin: true,
+    template: "classic",
     audio: null,
     images: [],
   };
@@ -82,6 +89,7 @@ export function loadPersistedDraft(): GiftDraft {
       senderEmail: safeString(data.senderEmail, LIMITS.emailMax),
       // Drafts saved before the optional-PIN toggle keep the PIN required.
       requirePin: data.requirePin !== false,
+      template: isGiftTemplate(data.template) ? data.template : "classic",
       audio: null,
       images: [],
     };

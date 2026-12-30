@@ -1,4 +1,4 @@
-import type { Occasion, Plan } from "@littlehello/shared";
+import type { GiftTemplate, GroupStatus, Occasion, Plan } from "@littlehello/shared";
 import type { ExternalMelody } from "./melodyCatalog.js";
 
 export type ReplyKind = "VOICE" | "TEXT" | "REACTION";
@@ -41,6 +41,72 @@ export interface Gift {
   images?: string[];
   /** Present on the publish response: whether the confirmation email was sent. */
   emailSent?: boolean;
+  /** Recipient viewing template chosen by the sender (defaults to "classic" on legacy gifts). */
+  template?: GiftTemplate;
+  /** "GROUP" for published Group Voice Surprises; absent on legacy/single gifts. */
+  kind?: "SINGLE" | "GROUP";
+  /** Ordered contributions when kind === "GROUP". */
+  contributions?: GroupContribution[];
+}
+
+export interface GroupContribution {
+  id: string;
+  order: number;
+  displayName: string;
+  dedication: string | null;
+  audioDurationMs: number;
+  imageUrl: string | null;
+  createdAt: string;
+}
+
+export interface GroupSurprise {
+  id: string;
+  occasion: Occasion;
+  recipientName: string;
+  senderName: string;
+  dedication: string;
+  invitationDeadline: string;
+  maxContributors: number;
+  requirePin: boolean;
+  melodySlug: string;
+  musicVolume: number;
+  voiceVolume: number;
+  template?: GiftTemplate;
+  status: GroupStatus;
+  publishedGiftId: string | null;
+  createdAt: string;
+  contributionCount: number;
+  spotsLeft: number;
+  isFull: boolean;
+  deadlinePassed: boolean;
+  isClosed: boolean;
+}
+
+export interface GroupCreateResult {
+  group: GroupSurprise;
+  creatorToken: string;
+  inviteToken: string;
+  inviteUrl: string;
+  manageUrl: string;
+}
+
+export interface GroupManagementData {
+  group: GroupSurprise;
+  inviteToken: string | null;
+  inviteUrl: string | null;
+  contributions: GroupContribution[];
+}
+
+export interface GroupPublishResult {
+  giftId: string;
+  pin: string | null;
+  pinRequired: boolean;
+  managementToken: string;
+  giftUrl: string;
+  manageUrl: string;
+  publishedAt: string;
+  expiresAt: string;
+  contributionCount: number;
 }
 
 export interface Reply {

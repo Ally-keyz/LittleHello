@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { Button } from "../components/Button/Button.js";
 import { Envelope } from "../components/Envelope/Envelope.js";
+import { GroupListenMoment } from "../components/RecipientMoment/GroupListenContent.js";
 import { RecipientMoment } from "../components/RecipientMoment/RecipientMoment.js";
 import { ScreenLayout } from "../components/ScreenLayout/ScreenLayout.js";
 import { Wordmark } from "../components/Wordmark/Wordmark.js";
@@ -159,6 +160,18 @@ export function GiftPage() {
         }
         return result;
       };
+
+  const isGroupGift = gift.kind === "GROUP" && Array.isArray(gift.contributions);
+  if (isGroupGift) {
+    return (
+      <GroupListenMoment
+        key={gift.id}
+        id="main-content"
+        gift={gift}
+        onVerifyPin={handleVerifyPin}
+      />
+    );
+  }
 
   return (
     <RecipientMoment

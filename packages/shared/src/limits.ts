@@ -29,4 +29,15 @@ export const LIMITS = {
   signedUrlTtlSecondsMin: 30,
   signedUrlTtlSecondsMax: 900,
   signedUrlTtlSecondsDefault: 300,
+  /** Group Voice Surprise limits. */
+  groupMinContributors: 2,
+  groupMaxContributors: 12,
+  /** Invitation deadline must be in the future (at least 5 minutes out). */
+  groupInviteMinMinutes: 5,
+  /** Maximum invitation window. */
+  groupInviteMaxDays: 30,
+  /** Each contributor's voice note (60 s, same as the sender recording). */
+  groupContributionSecondsMax: 60,
+  /** Optional photo per contribution. */
+  groupContributionImagesMax: 1,
 } as const;

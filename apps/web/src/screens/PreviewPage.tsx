@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "../components/Button/Button.js";
 import { FlowHeader } from "../components/FlowHeader/FlowHeader.js";
 import { RecipientMoment } from "../components/RecipientMoment/RecipientMoment.js";
 import { ScreenLayout } from "../components/ScreenLayout/ScreenLayout.js";
+import { TemplatePicker } from "../components/TemplatePicker/TemplatePicker.js";
 import { useDocumentMeta } from "../hooks/useDocumentMeta.js";
 import type { VoiceSource } from "../lib/audio/giftMixEngine.js";
 import { addDays } from "../lib/format.js";
@@ -16,7 +17,8 @@ const DEFAULT_VOICE_MS = 11_000;
 export function PreviewPage() {
   useDocumentMeta("Preview your gift · LittleHello", true);
   const navigate = useNavigate();
-  const { draft } = useDraft();
+  const { draft, updateDraft } = useDraft();
+  const [previewStage, setPreviewStage] = useState<"arrival" | "listen">("arrival");
   const names = displayNames(draft);
   const hasAudio = draft.audio !== null;
   const imageUrls = draft.images.map((image) => image.url);
@@ -47,6 +49,7 @@ export function PreviewPage() {
       voiceDurationMs: draft.audio?.durationMs ?? DEFAULT_VOICE_MS,
       hasStoredVoice: hasAudio,
       images: imageUrls,
+      template: draft.template,
     };
   }, [
     draft.occasion,
@@ -56,6 +59,7 @@ export function PreviewPage() {
     draft.melodyExternal,
     draft.musicVolume,
     draft.voiceVolume,
+    draft.template,
     draft.audio?.durationMs,
     imageUrls,
     hasAudio,
@@ -100,11 +104,21 @@ export function PreviewPage() {
         </p>
       ) : null}
 
-      <div className="mt-1 w-full">
+      <div className="mt-1 flex w-full flex-col gap-4">
+        <TemplatePicker
+          value={draft.template}
+          onChange={(template) => {
+            updateDraft({ template });
+            setPreviewStage("listen");
+          }}
+        />
+
         <RecipientMoment
+          key={`${draft.template}-${previewStage}`}
           gift={previewGift}
           voice={voice}
           durationHintMs={draft.audio?.durationMs ?? DEFAULT_VOICE_MS}
+          initialStage={previewStage}
           embedded
           mode="preview"
           headingLevel={2}

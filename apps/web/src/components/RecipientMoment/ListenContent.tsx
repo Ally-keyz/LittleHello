@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { Link } from "react-router";
+import { resolveGiftTemplate } from "@littlehello/shared";
 import type { GiftMixController } from "../../lib/audio/useGiftMix.js";
 import { cx } from "../../lib/cx.js";
 import type { Gift } from "../../lib/models.js";
@@ -11,6 +12,11 @@ import { LottieConfetti } from "../LottieConfetti/LottieConfetti.js";
 import { ReplyPanel, type ReplyMode } from "../ReplyPanel/ReplyPanel.js";
 import { Wordmark } from "../Wordmark/Wordmark.js";
 import { MemoryTags } from "./MemoryTags.js";
+import { CelebrationTemplate } from "./templates/CelebrationTemplate.js";
+import { LoveLetterTemplate } from "./templates/LoveLetterTemplate.js";
+import { LuxuryGiftTemplate } from "./templates/LuxuryGiftTemplate.js";
+import { MemoryScrapbookTemplate } from "./templates/MemoryScrapbookTemplate.js";
+import { MusicPlayerTemplate } from "./templates/MusicPlayerTemplate.js";
 
 export interface ListenContentProps {
   gift: Gift;
@@ -193,6 +199,46 @@ export function ListenContent({
       ? "max-w-none gap-2 px-3.5 py-3 md:gap-3 md:px-5 md:py-5"
       : "max-w-[480px] gap-3 px-4 pt-3 pb-4 md:max-w-none md:gap-4 md:px-10 md:pt-4 md:pb-5 lg:px-16",
   );
+
+  const templateId = resolveGiftTemplate(gift.template);
+
+  const templateProps = {
+    gift,
+    mix,
+    embedded,
+    live,
+    branded,
+    occasionLabel,
+    Heading,
+    memoryImages,
+    memoryVisible,
+    reduceMotion,
+    header,
+    replyContent,
+    makeOneLink,
+    panelOpen: Boolean(panelMode),
+  };
+
+  if (templateId !== "classic") {
+    return (
+      <>
+        {endingVisible && !reduceMotion ? <LottieConfetti contained={embedded} /> : null}
+        <div className="relative flex w-full flex-1 flex-col">
+          {templateId === "love_letter" ? (
+            <LoveLetterTemplate {...templateProps} />
+          ) : templateId === "music_player" ? (
+            <MusicPlayerTemplate {...templateProps} />
+          ) : templateId === "memory_scrapbook" ? (
+            <MemoryScrapbookTemplate {...templateProps} />
+          ) : templateId === "luxury_gift" ? (
+            <LuxuryGiftTemplate {...templateProps} />
+          ) : (
+            <CelebrationTemplate {...templateProps} />
+          )}
+        </div>
+      </>
+    );
+  }
 
   return (
     <>

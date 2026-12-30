@@ -33,6 +33,22 @@ const GiftPage = lazy(() =>
 const ManagePage = lazy(() =>
   import("./screens/ManagePage.js").then((module) => ({ default: module.ManagePage })),
 );
+const GroupCreatePage = lazy(() =>
+  import("./screens/GroupCreatePage.js").then((module) => ({ default: module.GroupCreatePage })),
+);
+const GroupManagePage = lazy(() =>
+  import("./screens/GroupManagePage.js").then((module) => ({ default: module.GroupManagePage })),
+);
+const GroupContributePage = lazy(() =>
+  import("./screens/GroupContributePage.js").then((module) => ({
+    default: module.GroupContributePage,
+  })),
+);
+const DashboardPage = lazy(() =>
+  import("./screens/DashboardPage.js").then((module) => ({
+    default: module.DashboardPage,
+  })),
+);
 
 function RouteFallback() {
   return (
@@ -95,6 +111,10 @@ export function App() {
               <Route path="/create/share" element={<SharePage />} />
               <Route path="/gift/:giftId" element={<GiftPage />} />
               <Route path="/manage/:token" element={<ManagePage />} />
+              <Route path="/group/create" element={<GroupCreatePage />} />
+              <Route path="/group/manage/:creatorToken" element={<GroupManagePage />} />
+              <Route path="/group/invite/:inviteToken" element={<GroupContributePage />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Routes>
           </Suspense>

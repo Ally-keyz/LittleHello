@@ -8,6 +8,7 @@ import {
   storageDaysForPlan,
 } from "@littlehello/shared";
 import { Button } from "../components/Button/Button.js";
+import { CreatorPassCard } from "../components/CreatorPassCard/CreatorPassCard.js";
 import { FlowHeader } from "../components/FlowHeader/FlowHeader.js";
 import {
   CheckIcon,
@@ -23,6 +24,7 @@ import { useDocumentMeta } from "../hooks/useDocumentMeta.js";
 import { FULL_MOMENT_PRICE } from "../lib/config.js";
 import { cx } from "../lib/cx.js";
 import { publishGift } from "../lib/api.js";
+import { saveGiftToCreatorPass, type CreatorPass } from "../lib/creatorPass.js";
 import type { Gift } from "../lib/models.js";
 import { displayNames } from "../state/draftDisplay.js";
 import { useDraft } from "../state/useDraft.js";
@@ -62,6 +64,7 @@ export function SharePage() {
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [published, setPublished] = useState<Gift | null>(null);
+  const [creatorPass, setCreatorPass] = useState<CreatorPass | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const emailRef = useRef<HTMLInputElement | null>(null);
@@ -115,10 +118,25 @@ export function SharePage() {
         voiceVolume: draft.voiceVolume,
         voiceDurationMs: audio?.durationMs ?? 11_000,
         requirePin: draft.requirePin,
+        template: draft.template,
         audio,
         images: draft.images,
       });
       setPublished(gift);
+      const pass = saveGiftToCreatorPass(
+        {
+          kind: "SINGLE",
+          id: gift.id,
+          recipientName: names.recipientName,
+          occasion: draft.occasion,
+          manageUrl: `/manage/${gift.managementToken}`,
+          shareUrl: `/gift/${gift.id}`,
+          pin: gift.pin.length > 0 ? gift.pin : null,
+          createdAt: gift.publishedAt,
+        },
+        names.senderName,
+      );
+      setCreatorPass(pass);
     } catch (error) {
       setPublishError(
         error instanceof Error && error.message.length > 0
@@ -337,6 +355,8 @@ export function SharePage() {
               Open management
             </Button>
           </section>
+
+          {creatorPass ? <CreatorPassCard pass={creatorPass} /> : null}
 
           <p className="text-center text-[0.65rem] leading-snug text-ink-muted lg:col-span-2 lg:text-left">
             Preview build — no payment was taken.

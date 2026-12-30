@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { findMelody, PLACEHOLDER_MELODIES } from "@littlehello/shared";
 import { Button } from "../components/Button/Button.js";
+import { CreatorPassModal } from "../components/CreatorPassCard/CreatorPassModal.js";
 import { GiftCard } from "../components/GiftCard/GiftCard.js";
-import { ArrowRightIcon, SoundOnIcon } from "../components/Icons.js";
+import { ArrowRightIcon, LockIcon, SoundOnIcon } from "../components/Icons.js";
 import { LottieLetterEnvelope } from "../components/LottieLetterEnvelope/LottieLetterEnvelope.js";
 import { ScreenLayout } from "../components/ScreenLayout/ScreenLayout.js";
 import { Wordmark } from "../components/Wordmark/Wordmark.js";
@@ -11,6 +12,7 @@ import { useDocumentMeta } from "../hooks/useDocumentMeta.js";
 import { MELODY_PRELUDE_SECONDS } from "../lib/audio/giftMixEngine.js";
 import { loadSampleVoice } from "../lib/audio/sampleVoice.js";
 import { useGiftMix } from "../lib/audio/useGiftMix.js";
+import { getActiveCreatorPass, type CreatorPass } from "../lib/creatorPass.js";
 import { useDraft } from "../state/useDraft.js";
 
 const SAMPLE_DEDICATION = "For you — a little something to make today feel brighter.";
@@ -33,6 +35,8 @@ export function LandingPage() {
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleVoice, setSampleVoice] = useState<Blob | null>(null);
   const [samplePlayWhenReady, setSamplePlayWhenReady] = useState(false);
+  const [passModalOpen, setPassModalOpen] = useState(false);
+  const [activePass, setActivePass] = useState<CreatorPass | null>(() => getActiveCreatorPass());
   const reduceMotion = useReducedMotion() ?? false;
   const melody = sampleMelody();
 
@@ -97,9 +101,19 @@ export function LandingPage() {
       header={
         <div className="flex min-h-8 w-full items-center justify-between gap-4">
           <Wordmark />
-          <span className="hidden font-mono text-[0.625rem] font-medium uppercase leading-tight tracking-[0.1em] text-ink-muted md:block">
-            Voice gifts, made personal
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="hidden font-mono text-[0.625rem] font-medium uppercase leading-tight tracking-[0.1em] text-ink-muted md:block">
+              Voice gifts, made personal
+            </span>
+            <button
+              type="button"
+              onClick={() => setPassModalOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-border-strong bg-surface px-3 font-mono text-[0.65rem] font-semibold uppercase tracking-[0.06em] text-ink transition-colors hover:border-accent hover:bg-accent-soft"
+            >
+              <LockIcon size={13} />
+              {activePass ? "Dashboard" : "Log in"}
+            </button>
+          </div>
         </div>
       }
     >
@@ -130,8 +144,15 @@ export function LandingPage() {
               Make a little moment
             </Button>
             <Button
-              className="w-full md:w-auto md:min-w-[160px]"
+              to="/group/create"
+              className="w-full md:w-auto md:min-w-[200px]"
               variant="secondary"
+            >
+              Create a Group Surprise
+            </Button>
+            <Button
+              className="w-full md:w-auto md:min-w-[160px]"
+              variant="ghost"
               leadingIcon={<SoundOnIcon />}
               onClick={toggleSample}
               aria-expanded={sampleOpen}
@@ -185,6 +206,14 @@ export function LandingPage() {
           </motion.section>
         ) : null}
       </AnimatePresence>
+
+      {passModalOpen ? (
+        <CreatorPassModal
+          activePass={activePass}
+          onPassChange={setActivePass}
+          onClose={() => setPassModalOpen(false)}
+        />
+      ) : null}
     </ScreenLayout>
   );
 }

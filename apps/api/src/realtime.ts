@@ -15,13 +15,18 @@ function roomFor(giftId: string): string {
   return `manage:${giftId}`;
 }
 
+function groupRoomFor(groupId: string): string {
+  return `group:${groupId}`;
+}
+
 /**
- * Socket.IO server for the sender's private management page.
+ * Socket.IO server for the sender's private management page and group
+ * surprise creator dashboard.
  *
  * Security model: the socket handshake must carry the same private
- * management token as the management REST routes. The token is hashed and
- * matched server-side; successful sockets join only that gift's room, so a
- * sender never receives another gift's events and recipients never join.
+ * management/creator token as the REST routes. The token is hashed and
+ * matched server-side; successful sockets join only that gift or group's
+ * room, so users never receive another resource's events.
  */
 export class GiftRealtime {
   private io: SocketIOServer | null = null;
@@ -45,16 +50,26 @@ export class GiftRealtime {
           next(new Error("unauthorized"));
           return;
         }
+        const tokenHash = hashToken(token);
         const gift = await (await this.store.gifts()).findOne(
-          { managementTokenHash: hashToken(token) },
+          { managementTokenHash: tokenHash },
           { projection: { _id: 1 } },
         );
-        if (!gift) {
-          next(new Error("unauthorized"));
+        if (gift) {
+          socket.data.giftId = gift._id;
+          next();
           return;
         }
-        socket.data.giftId = gift._id;
-        next();
+        const group = await (await this.store.groupSurprises()).findOne(
+          { creatorTokenHash: tokenHash },
+          { projection: { _id: 1 } },
+        );
+        if (group) {
+          socket.data.groupId = group._id;
+          next();
+          return;
+        }
+        next(new Error("unauthorized"));
       } catch (error) {
         next(error instanceof Error ? error : new Error("unavailable"));
       }
@@ -65,6 +80,10 @@ export class GiftRealtime {
       if (giftId) {
         void socket.join(roomFor(giftId));
       }
+      const groupId = typeof socket.data.groupId === "string" ? socket.data.groupId : "";
+      if (groupId) {
+        void socket.join(groupRoomFor(groupId));
+      }
     });
 
     this.io = io;
@@ -72,6 +91,10 @@ export class GiftRealtime {
 
   private emit(giftId: string, event: string, payload: unknown): void {
     this.io?.to(roomFor(giftId)).emit(event, payload);
+  }
+
+  private emitGroup(groupId: string, event: string, payload: unknown): void {
+    this.io?.to(groupRoomFor(groupId)).emit(event, payload);
   }
 
   emitGiftOpened(giftId: string, payload: GiftOpenedEvent): void {
@@ -88,6 +111,26 @@ export class GiftRealtime {
 
   emitGiftDeleted(giftId: string): void {
     this.emit(giftId, "gift:deleted", { giftId });
+  }
+
+  emitGroupContributionAdded(groupId: string, contribution: Record<string, unknown>): void {
+    this.emitGroup(groupId, "group:contribution_added", contribution);
+  }
+
+  emitGroupContributionRemoved(groupId: string, contributionId: string): void {
+    this.emitGroup(groupId, "group:contribution_removed", { contributionId });
+  }
+
+  emitGroupContributionsReordered(groupId: string, contributionIds: string[]): void {
+    this.emitGroup(groupId, "group:contributions_reordered", { contributionIds });
+  }
+
+  emitGroupUpdated(groupId: string, payload: Record<string, unknown>): void {
+    this.emitGroup(groupId, "group:updated", payload);
+  }
+
+  emitGroupPublished(groupId: string, payload: Record<string, unknown>): void {
+    this.emitGroup(groupId, "group:published", payload);
   }
 
   close(): void {

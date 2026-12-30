@@ -16,6 +16,7 @@ import { FinalMixService } from "./lib/mixService.js";
 import { createMongoRateLimitStore } from "./lib/rateLimitStore.js";
 import { scheduleExpiredPurge } from "./jobs/purgeExpired.js";
 import { registerGiftRoutes } from "./routes/gifts.js";
+import { registerGroupRoutes } from "./routes/groups.js";
 import { registerHealthRoute } from "./routes/health.js";
 import { GiftRealtime, type OriginValidator } from "./realtime.js";
 
@@ -79,7 +80,7 @@ export async function buildApp({
   await app.register(helmet, { crossOriginResourcePolicy: { policy: "cross-origin" } });
   await app.register(cors, {
     origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
-    methods: ["GET", "POST", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type"],
   });
   await app.register(rateLimit, {
@@ -125,6 +126,15 @@ export async function buildApp({
     audioTokenTtlSeconds: env.AUDIO_TOKEN_TTL_SECONDS,
     pinMaxAttempts: env.PIN_MAX_ATTEMPTS,
     pinLockMs: env.PIN_LOCK_MINUTES * 60_000,
+  });
+  registerGroupRoutes(app, {
+    store,
+    realtime,
+    imageStore,
+    maxAudioBytes: env.MAX_AUDIO_BYTES,
+    maxImageBytes: env.MAX_IMAGE_BYTES,
+    appSecret: env.APP_SECRET,
+    publicUrl: env.APP_PUBLIC_URL,
   });
 
   const stopPurge = scheduleExpiredPurge(store, env.PURGE_INTERVAL_MINUTES, app.log, imageStore);
