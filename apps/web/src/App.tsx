@@ -44,6 +44,11 @@ const GroupContributePage = lazy(() =>
     default: module.GroupContributePage,
   })),
 );
+const GroupPreviewPage = lazy(() =>
+  import("./screens/GroupPreviewPage.js").then((module) => ({
+    default: module.GroupPreviewPage,
+  })),
+);
 const DashboardPage = lazy(() =>
   import("./screens/DashboardPage.js").then((module) => ({
     default: module.DashboardPage,
@@ -113,6 +118,7 @@ export function App() {
               <Route path="/manage/:token" element={<ManagePage />} />
               <Route path="/group/create" element={<GroupCreatePage />} />
               <Route path="/group/manage/:creatorToken" element={<GroupManagePage />} />
+              <Route path="/group/manage/:creatorToken/preview" element={<GroupPreviewPage />} />
               <Route path="/group/invite/:inviteToken" element={<GroupContributePage />} />
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="*" element={<NotFoundPage />} />

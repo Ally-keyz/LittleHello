@@ -460,7 +460,14 @@ export function GroupManagePage() {
                   {copiedInvite ? "Copied!" : "Copy invite link"}
                 </Button>
               </div>
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button
+                  to={`/group/manage/${encodeURIComponent(creatorToken)}/preview`}
+                  variant="secondary"
+                  size="md"
+                >
+                  Preview recipient page
+                </Button>
                 <button
                   type="button"
                   onClick={() => setEditingSettings((v) => !v)}
